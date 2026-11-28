@@ -163,7 +163,7 @@ function renderizarLinhasPremiacao() {
     <div class="ap-linha">
       <span class="ap-linha-pos">${i + 1}º</span>
       <input type="number" inputmode="decimal" min="0" step="0.01" aria-label="Valor da ${i + 1}ª posição"
-        value="${Number(p.valor) ? Math.round(Number(p.valor) * 100) / 100 : ''}" placeholder="0,00"
+        value="${p.valor == null ? '' : Math.round(Number(p.valor) * 100) / 100}" placeholder="Restante"
         oninput="alterarValorPosicaoPremio(${i}, this.value)">
       <button type="button" class="ap-btn-icone${p.textoAtivo ? ' ativo' : ''}" title="Texto antes do valor (ex.: Bilhete)"
         aria-label="Texto da ${i + 1}ª posição" aria-pressed="${p.textoAtivo ? 'true' : 'false'}"
@@ -193,7 +193,31 @@ function renderizarResumoPremiacao() {
     ${passou ? '<div><span>Diminua as posições ou use Ajustar para aumentar o prêmio total.</span></div>' : ''}
   `;
 
+  const brancos = apRascunho.filter(p => p.valor == null).length;
+  document.getElementById('apBtnDistribuir').classList.toggle('oculto', brancos === 0);
+  if (brancos > 0 && !passou) {
+    resumo.insertAdjacentHTML('beforeend', `<div><span>${brancos === 1 ? 'A posição em branco recebe' : `As ${brancos} posições em branco recebem`} o restante pela estrutura ao salvar.</span></div>`);
+  }
+
   document.getElementById('apBtnSalvar').classList.toggle('disabled', passou || !apEditado);
+}
+
+// Valores com as posições em branco preenchidas pelo restante do prêmio
+// (pela estrutura), ou null com aviso quando não dá.
+async function apCalcularRestante() {
+  const r = tsDistribuirRestante(apPremioTotal(), apRascunho.map(p => p.valor), apPercentuaisEstrutura(), torneioAtual?.arredondamento_premiacao);
+  if (r.erro) {
+    await mostrarAlerta(r.erro);
+    return null;
+  }
+  return r.valores;
+}
+
+async function distribuirRestantePremiacao() {
+  const valores = await apCalcularRestante();
+  if (!valores) return;
+  valores.forEach((v, i) => { apRascunho[i].valor = v; });
+  apMarcarEditado();
 }
 
 function renderizarHistoricoAjustes() {
@@ -248,7 +272,7 @@ function apMarcarEditado() {
 
 function alterarValorPosicaoPremio(i, valor) {
   if (!apRascunho[i]) return;
-  apRascunho[i].valor = Math.max(parseFloat(valor) || 0, 0);
+  apRascunho[i].valor = String(valor).trim() === '' ? null : Math.max(parseFloat(valor) || 0, 0);
   apEditado = true;
   // Só o resumo: redesenhar as linhas tiraria o foco do campo.
   const modo = document.getElementById('apModo');
@@ -277,7 +301,7 @@ function alternarTextoPosicaoPremio(i) {
 }
 
 function adicionarPosicaoPremio() {
-  apRascunho.push({ valor: 0, texto: '', textoAtivo: false });
+  apRascunho.push({ valor: null, texto: '', textoAtivo: false });
   apMarcarEditado();
   const campos = document.querySelectorAll('#apLinhas .ap-linha input[type="number"]');
   campos[campos.length - 1]?.focus();
@@ -299,7 +323,15 @@ async function salvarPremiacaoManual() {
 
   if (!adminLiberado || !torneioAtual || torneioAtual.status === 'encerrado') return;
 
+  // Posições em branco recebem o restante do prêmio pela estrutura.
+  const brancos = apRascunho.map((p, i) => (p.valor == null ? i : -1)).filter(i => i >= 0);
   const premios = apPremiosDoRascunho();
+
+  if (brancos.length > 0) {
+    const valores = await apCalcularRestante();
+    if (!valores) return;
+    premios.forEach((p, i) => { p.valor = valores[i]; });
+  }
 
   if (tsCentavos(tsSomaPremios(premios)) > tsCentavos(apPremioTotal())) {
     await mostrarAlerta('A soma das posições passa do prêmio total. Diminua os valores ou use Ajustar para aumentar o prêmio.');
@@ -324,6 +356,11 @@ async function salvarPremiacaoManual() {
 
   apEditado = false;
   await carregarDados();
+
+  if (brancos.length > 0) {
+    const calculados = brancos.map(i => `${i + 1}º ${formatarMoeda(premios[i].valor)}`).join(' · ');
+    await mostrarAlerta(`Premiação salva. Calculado com o restante do prêmio: ${calculados}`);
+  }
 }
 
 async function restaurarPremiacaoAutomatica() {

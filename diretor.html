@@ -900,7 +900,7 @@
       <h3>Premiação por posição</h3>
       <span id="apModo" class="cg-badge"></span>
     </div>
-    <p class="ap-dica">Altere o valor de cada posição se quiser. A soma pode ficar abaixo do prêmio total, nunca acima: para passar dele, use <strong>Ajustar</strong>.</p>
+    <p class="ap-dica">Altere o valor de cada posição se quiser. A soma pode ficar abaixo do prêmio total, nunca acima: para passar dele, use <strong>Ajustar</strong>. Posição <strong>em branco</strong> recebe o restante do prêmio pela estrutura; digite <strong>0</strong> para não premiar.</p>
 
     <div id="apLinhas" class="ap-linhas"></div>
 
@@ -909,6 +909,7 @@
         <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
         <span>Posição</span>
       </button>
+      <button type="button" id="apBtnDistribuir" class="btn-gray oculto" onclick="distribuirRestantePremiacao()">Distribuir restante</button>
       <button type="button" id="apBtnRestaurar" class="btn-gray" onclick="restaurarPremiacaoAutomatica()">Voltar à estrutura</button>
     </div>
 
