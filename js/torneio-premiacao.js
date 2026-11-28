@@ -440,8 +440,19 @@ function apSubtrairProximaMarcado() {
 // Subtrair + próxima posição: o prêmio total não muda; o valor sai da
 // estrutura e vira o prêmio da posição seguinte.
 function apCalcularSubtrairProxima() {
+  const ativa = apSubtracaoProximaAtiva();
+  if (ativa) {
+    return { erro: `Já existe uma subtração de ${formatarMoeda(Number(ativa.valor_proxima))} para o ${Number(ativa.proxima_posicao)}º lugar. Para mudar o valor, desfaça a anterior no Histórico.` };
+  }
   const valor = parseFloat(document.getElementById('apAjusteValor').value) || 0;
   return tsPremiosSubtrairProxima(apPremioTotal(), valor, apPercentuaisEstrutura(), torneioAtual?.arredondamento_premiacao);
+}
+
+// Refazer a subtração para a mesma posição só trocaria a anterior
+// (a conta parte sempre da estrutura) e duplicaria o histórico.
+function apSubtracaoProximaAtiva() {
+  const posicao = apPercentuaisEstrutura().length + 1;
+  return ajustesPremiacaoTorneio.find(a => a.valor_proxima != null && Number(a.proxima_posicao) === posicao);
 }
 
 function atualizarPreviaAjustePremio() {
