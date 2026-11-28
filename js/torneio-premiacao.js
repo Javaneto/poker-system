@@ -378,17 +378,62 @@ function selecionarTipoAjustePremio(sinal) {
   btnAdd.setAttribute('aria-pressed', adicionar ? 'true' : 'false');
   btnSub.setAttribute('aria-pressed', adicionar ? 'false' : 'true');
 
-  document.getElementById('apProximaPosicaoLinha').classList.toggle('oculto', !adicionar);
+  const proxima = adicionar ? apRascunho.length + 1 : apPercentuaisEstrutura().length + 1;
   document.getElementById('apProximaPosicaoTexto').textContent =
-    `Premiar a próxima posição (${apRascunho.length + 1}º) com este valor`;
-
-  document.getElementById('apAjusteDica').textContent = adicionar
-    ? 'O valor soma no prêmio total do torneio.'
-    : 'O valor sai do prêmio total do torneio.';
+    `Premiar a próxima posição (${proxima}º) com este valor`;
 
   const btn = document.getElementById('apBtnConfirmarAjuste');
   btn.className = adicionar ? 'btn-green' : 'btn-red';
   btn.textContent = adicionar ? 'Adicionar ao prêmio' : 'Subtrair do prêmio';
+
+  atualizarPreviaAjustePremio();
+}
+
+function apPercentuaisEstrutura() {
+  const estrutura = estruturasPremiacao.find(e => e.id === torneioAtual?.premiacao_estrutura_id);
+  return Array.isArray(estrutura?.percentuais) ? estrutura.percentuais : [];
+}
+
+function apSubtrairProximaMarcado() {
+  return apTipoAjuste < 0 && document.getElementById('apProximaPosicao').checked;
+}
+
+// Subtrair + próxima posição: o prêmio total não muda; o valor sai da
+// estrutura e vira o prêmio da posição seguinte.
+function apCalcularSubtrairProxima() {
+  const valor = parseFloat(document.getElementById('apAjusteValor').value) || 0;
+  return tsPremiosSubtrairProxima(apPremioTotal(), valor, apPercentuaisEstrutura(), torneioAtual?.arredondamento_premiacao);
+}
+
+function atualizarPreviaAjustePremio() {
+
+  const previa = document.getElementById('apAjustePrevia');
+  const subtrairProxima = apSubtrairProximaMarcado();
+
+  document.getElementById('apAjusteDica').textContent = apTipoAjuste > 0
+    ? 'O valor soma no prêmio total do torneio.'
+    : subtrairProxima
+      ? 'O prêmio total não muda: o valor sai da estrutura (as posições são recalculadas sobre o restante) e vai para a próxima posição.'
+      : 'O valor sai do prêmio total do torneio.';
+
+  if (!subtrairProxima) {
+    previa.classList.add('oculto');
+    previa.innerHTML = '';
+    return;
+  }
+
+  const r = apCalcularSubtrairProxima();
+  previa.classList.remove('oculto');
+  previa.classList.toggle('erro', !!r.erro);
+
+  if (r.erro) {
+    previa.innerHTML = `<div><span>${escapeHtml(r.erro)}</span></div>`;
+    return;
+  }
+
+  previa.innerHTML = r.valores
+    .map((v, i) => `<div><span>${i + 1}º</span><strong>${formatarMoeda(v)}</strong></div>`)
+    .join('');
 }
 
 async function confirmarAjusteValorPremio() {
@@ -410,6 +455,8 @@ async function confirmarAjusteValorPremio() {
     document.getElementById('apAjusteObs').focus();
     return;
   }
+
+  if (apSubtrairProximaMarcado()) return confirmarSubtrairProximaPosicao();
 
   const total = apPremioTotal();
   const delta = apTipoAjuste * valor;
@@ -461,6 +508,44 @@ async function confirmarAjusteValorPremio() {
 
   if (proximaPosicao) apEditado = false;
 
+  fecharModalAjusteValorPremio();
+  await carregarDados();
+}
+
+// O prêmio total fica igual: só a premiação por posição muda (vira manual).
+// A alteração em torneios fica no Log.
+async function confirmarSubtrairProximaPosicao() {
+
+  const r = apCalcularSubtrairProxima();
+
+  if (r.erro) {
+    await mostrarAlerta(r.erro);
+    return;
+  }
+
+  if (tsTemPremiacaoManual(torneioAtual)
+      && !await mostrarConfirm('A premiação por posição digitada à mão será trocada pela estrutura recalculada com a nova posição. Continuar?')) {
+    return;
+  }
+
+  const btn = document.getElementById('apBtnConfirmarAjuste');
+  btn.classList.add('disabled');
+
+  const { error } = await client
+    .from('torneios')
+    .update({ premiacao_manual: r.valores.map(v => ({ valor: v, texto: null })) })
+    .eq('id', torneioAtual.id);
+
+  btn.classList.remove('disabled');
+
+  if (error) {
+    if (apErroSqlPendente(error)) return apAvisarSqlPendente();
+    console.error(error);
+    await mostrarAlerta('Erro ao premiar a próxima posição. Tente novamente.' + apDetalheErro(error));
+    return;
+  }
+
+  apEditado = false;
   fecharModalAjusteValorPremio();
   await carregarDados();
 }

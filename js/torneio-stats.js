@@ -134,6 +134,22 @@ function tsPremiosTorneio(torneio, totalPrize, estrutura) {
     .map((valor, i) => ({ posicao: i + 1, valor, texto: '' }));
 }
 
+// Subtrair "premiando a próxima posição": o valor sai do total da estrutura,
+// as posições da estrutura são recalculadas sobre o que sobrou e o valor
+// vira o prêmio da posição seguinte. A soma continua igual ao total.
+// Retorna { valores } (em reais, na ordem das posições) ou { erro }.
+function tsPremiosSubtrairProxima(totalPrize, valor, percentuais, arredondamento) {
+  const totalCent = tsCentavos(totalPrize);
+  const valorCent = tsCentavos(valor);
+  if (!(valorCent > 0)) return { erro: 'Informe um valor válido.' };
+  if (valorCent >= totalCent) return { erro: 'O valor tem que ser menor que o prêmio total.' };
+  if (!Array.isArray(percentuais) || percentuais.length === 0) {
+    return { erro: 'O torneio não tem estrutura de premiação para recalcular as posições.' };
+  }
+  const estrutura = tsValoresEstrutura((totalCent - valorCent) / 100, percentuais, arredondamento);
+  return { valores: [...estrutura, valorCent / 100] };
+}
+
 function tsSomaPremios(premios) {
   return (premios || []).reduce((soma, p) => soma + tsCentavos(p.valor), 0) / 100;
 }
