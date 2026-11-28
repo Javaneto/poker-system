@@ -942,17 +942,18 @@
     </div>
 
     <label class="rotulo-campo" for="apAjusteValor">Valor (R$)</label>
-    <input type="number" id="apAjusteValor" inputmode="decimal" min="0" step="0.01" placeholder="0,00">
+    <input type="number" id="apAjusteValor" inputmode="decimal" min="0" step="0.01" placeholder="0,00" oninput="atualizarPreviaAjustePremio()">
 
     <label class="rotulo-campo" for="apAjusteObs">Observação *</label>
     <input type="text" id="apAjusteObs" maxlength="200" placeholder="Ex: patrocínio, bônus, correção...">
 
     <label id="apProximaPosicaoLinha" class="ap-check">
-      <input type="checkbox" id="apProximaPosicao">
+      <input type="checkbox" id="apProximaPosicao" onchange="atualizarPreviaAjustePremio()">
       <span id="apProximaPosicaoTexto">Premiar a próxima posição com este valor</span>
     </label>
 
     <p id="apAjusteDica" class="ap-dica"></p>
+    <div id="apAjustePrevia" class="ap-resumo oculto"></div>
 
     <div class="modal-acoes" style="margin-top:12px;">
       <button class="btn-gray" onclick="fecharModalAjusteValorPremio()">Cancelar</button>
