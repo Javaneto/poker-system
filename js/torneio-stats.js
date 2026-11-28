@@ -150,6 +150,35 @@ function tsPremiosSubtrairProxima(totalPrize, valor, percentuais, arredondamento
   return { valores: [...estrutura, valorCent / 100] };
 }
 
+// Posições em branco (null) recebem o restante do prêmio (total − posições
+// digitadas), dividido conforme os percentuais da estrutura dessas posições.
+// Usa o mesmo arredondamento da estrutura. Em branco sem percentual = 0.
+// Retorna { valores } (todas as posições, em reais) ou { erro }.
+function tsDistribuirRestante(totalPrize, valores, percentuais, arredondamento) {
+  const lista = valores || [];
+  const brancos = lista.map((v, i) => (v == null ? i : -1)).filter(i => i >= 0);
+  if (brancos.length === 0) return { valores: lista.map(v => Number(v) || 0) };
+
+  const pcts = Array.isArray(percentuais) ? percentuais : [];
+  const comPct = brancos.filter(i => Number(pcts[i]) > 0);
+  if (comPct.length === 0) {
+    return { erro: 'Nenhuma posição em branco tem porcentagem na estrutura de premiação. Digite um valor nelas (ou 0).' };
+  }
+
+  const fixoCent = lista.reduce((s, v) => s + (v == null ? 0 : tsCentavos(v)), 0);
+  const restanteCent = tsCentavos(totalPrize) - fixoCent;
+  if (restanteCent < 0) {
+    return { erro: 'As posições digitadas já passam do prêmio total. Diminua os valores antes de distribuir o restante.' };
+  }
+
+  const somaPct = comPct.reduce((s, i) => s + Number(pcts[i]), 0);
+  const distribuidos = tsValoresEstrutura(restanteCent / 100, comPct.map(i => Number(pcts[i]) * 100 / somaPct), arredondamento);
+
+  const resultado = lista.map(v => (v == null ? 0 : tsCentavos(v) / 100));
+  comPct.forEach((i, k) => { resultado[i] = distribuidos[k]; });
+  return { valores: resultado };
+}
+
 function tsSomaPremios(premios) {
   return (premios || []).reduce((soma, p) => soma + tsCentavos(p.valor), 0) / 100;
 }
