@@ -208,12 +208,14 @@ function renderizarHistoricoAjustes() {
   const anteriorCent = tsCentavos(torneioAtual.ajuste_premiacao) - somaHistoricoCent;
 
   const linhas = ajustesPremiacaoTorneio.map(a => {
-    const valor = Number(a.valor);
+    const proxima = a.valor_proxima != null;
+    const valor = proxima ? -Number(a.valor_proxima) : Number(a.valor);
     return `
       <div class="cg-fin-lanc">
         <span class="cg-badge ${valor > 0 ? 'adicao' : 'subtracao'}">${valor > 0 ? 'Adição' : 'Subtração'}</span>
         <div class="cg-fin-lanc-info">
           <span>${formatarDataHora(a.criado_em)}</span>
+          ${proxima ? `<span>Para o ${Number(a.proxima_posicao)}º lugar (prêmio total não muda)</span>` : ''}
           ${a.observacao ? `<span class="cg-obs">${escapeHtml(a.observacao)}</span>` : ''}
         </div>
         <strong>${valor > 0 ? '+' : '−'} ${formatarMoeda(Math.abs(valor))}</strong>
@@ -531,14 +533,23 @@ async function confirmarSubtrairProximaPosicao() {
   const btn = document.getElementById('apBtnConfirmarAjuste');
   btn.classList.add('disabled');
 
-  const { error } = await client
-    .from('torneios')
-    .update({ premiacao_manual: r.valores.map(v => ({ valor: v, texto: null })) })
-    .eq('id', torneioAtual.id);
+  const observacao = document.getElementById('apAjusteObs').value.trim();
+  const valor = r.valores[r.valores.length - 1];
+
+  const { error } = await client.rpc('registrar_subtracao_proxima_posicao', {
+    p_torneio_id: String(torneioAtual.id),
+    p_valor: valor,
+    p_observacao: observacao,
+    p_premiacao_manual: r.valores.map(v => ({ valor: v, texto: null }))
+  });
 
   btn.classList.remove('disabled');
 
   if (error) {
+    if (/PGRST202|42883|registrar_subtracao_proxima_posicao|valor_proxima/.test(`${error.code || ''} ${error.message || ''}`)) {
+      await mostrarAlerta('O banco ainda não foi atualizado para esta função. Rode o arquivo sql/021_ajuste_proxima_posicao.sql no Supabase (SQL Editor) e tente de novo.');
+      return;
+    }
     if (apErroSqlPendente(error)) return apAvisarSqlPendente();
     console.error(error);
     await mostrarAlerta('Erro ao premiar a próxima posição. Tente novamente.' + apDetalheErro(error));
@@ -556,6 +567,20 @@ async function desfazerAjustePremiacao(id) {
 
   const ajuste = ajustesPremiacaoTorneio.find(a => Number(a.id) === Number(id));
   if (!ajuste) return;
+
+  if (ajuste.valor_proxima != null) {
+    const texto = `Desfazer a subtração de ${formatarMoeda(Number(ajuste.valor_proxima))} para o ${Number(ajuste.proxima_posicao)}º lugar${ajuste.observacao ? ` (${ajuste.observacao})` : ''}? A premiação por posição volta a ser a de antes desse ajuste.`;
+    if (!await mostrarConfirm(texto)) return;
+    const { error } = await client.rpc('desfazer_ajuste_premiacao', { p_ajuste_id: Number(id) });
+    if (error) {
+      console.error(error);
+      await mostrarAlerta('Erro ao desfazer o ajuste. Tente novamente.' + apDetalheErro(error));
+      return;
+    }
+    apEditado = false;
+    await carregarDados();
+    return;
+  }
 
   const valor = Number(ajuste.valor);
   const novoTotalCent = tsCentavos(apPremioTotal()) - tsCentavos(valor);
