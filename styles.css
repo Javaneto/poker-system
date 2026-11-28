@@ -683,14 +683,33 @@ a.btn-gray {
 }
 
 .modal-box {
+  --modal-pad-y: 26px;
+  --modal-pad-x: 26px;
   background: var(--superficie);
-  padding: 26px;
+  padding: var(--modal-pad-y) var(--modal-pad-x);
   border-radius: 16px;
   max-width: 400px;
   width: 100%;
-  max-height: 95vh;
+  /* Nunca maior que a tela: desconta o padding do overlay (16px em cima e embaixo) */
+  max-height: calc(100vh - 32px);
+  max-height: calc(100dvh - 32px);
   overflow-y: auto;
+  overscroll-behavior: contain;
   box-shadow: var(--sombra-modal);
+}
+
+/* Rodapé de botões sempre visível: quando o conteúdo do modal é maior que a
+   tela, só o meio rola e os botões ficam presos na parte de baixo. */
+.modal-box:not(.modal-grande) > .modal-acoes:last-child {
+  position: sticky;
+  bottom: calc(-1 * var(--modal-pad-y));
+  z-index: 2;
+  margin-left: calc(-1 * var(--modal-pad-x));
+  margin-right: calc(-1 * var(--modal-pad-x));
+  margin-bottom: calc(-1 * var(--modal-pad-y));
+  padding: 12px var(--modal-pad-x) var(--modal-pad-y);
+  background: var(--superficie);
+  border-top: 1px solid var(--borda);
 }
 
 .modal-resumo {
@@ -2027,11 +2046,13 @@ html, body {
   }
 
   .modal-box {
+    --modal-pad-y: 18px;
+    --modal-pad-x: 16px;
     max-width: 100% !important;
     width: 100%;
+    max-height: calc(100vh - 24px);
     max-height: calc(100dvh - 24px);
     border-radius: 16px;
-    padding: 18px 16px;
   }
 
   .modal-box.modal-grande {
