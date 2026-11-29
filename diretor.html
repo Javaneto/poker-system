@@ -12,11 +12,75 @@
   <script src="js/torneio-extras.js"></script>
   <script src="js/torneio-stats.js"></script>
   <script src="js/torneio-premiacao.js"></script>
+  <script src="js/historico-jogador.js"></script>
 
   <link rel="stylesheet" href="styles.css">
   <link rel="stylesheet" href="cash.css">
 
   <style>
+    /* Modal do add-on: resumo do que o jogador deve + pagamento opcional */
+    .pg-resumo {
+      background: var(--superficie-2);
+      border: 1px solid var(--borda);
+      border-radius: 12px;
+      padding: 2px 14px;
+      margin-bottom: 12px;
+    }
+    .pg-linha {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 10px 0;
+      font-size: 15px;
+      color: var(--texto-2);
+    }
+    .pg-linha + .pg-linha { border-top: 1px solid var(--borda); }
+    .pg-linha strong { color: var(--texto); white-space: nowrap; }
+    .pg-linha small { display: block; font-size: 12px; color: var(--apagado); font-weight: 500; }
+    .pg-linha small:empty { display: none; }
+    .pg-linha.pg-total span { font-weight: 700; color: var(--texto); }
+    .pg-linha.pg-total strong { font-size: 22px; font-weight: 800; }
+    .pg-btn-aberto { width: 100%; margin-bottom: 16px; }
+    .pg-label { display: block; font-size: 14px; font-weight: 600; color: var(--texto); margin-bottom: 6px; }
+    .pg-label span { font-weight: 500; color: var(--apagado); }
+    .pg-campo {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      border: 1px solid var(--borda-forte);
+      border-radius: 10px;
+      background: var(--superficie);
+      padding: 0 6px 0 14px;
+    }
+    .pg-campo:focus-within { border-color: #2563eb; box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.12); }
+    .pg-prefixo { color: var(--apagado); font-weight: 600; font-size: 16px; }
+    .pg-campo input {
+      flex: 1;
+      min-width: 0;
+      border: none;
+      box-shadow: none !important;
+      margin: 0;
+      padding: 12px 6px;
+      font-size: 18px;
+      font-weight: 700;
+      background: transparent;
+    }
+    .pg-campo input::-webkit-outer-spin-button,
+    .pg-campo input::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
+    .pg-campo input[type=number] { -moz-appearance: textfield; appearance: textfield; }
+    .pg-btn-total {
+      min-height: 36px;
+      padding: 0 12px;
+      border-radius: 8px;
+      font-size: 13px;
+      font-weight: 700;
+      background: var(--tint-verde);
+      color: var(--tx-verde);
+    }
+    .pg-dica { font-size: 13px; color: var(--apagado); margin: 6px 0 4px; }
+    #btnConfirmarEPagarAddon { flex: 1; }
+
     /* Cores do Diretor: apontam para a paleta do tema (styles.css) */
     :root {
       --dir-escuro: var(--superficie);
@@ -1250,12 +1314,45 @@
 
 <div id="modalPagamento" class="modal-overlay">
   <div class="modal-box">
-    <h2>Confirmar Pagamento</h2>
+    <h2 id="modalPagamentoTitulo">Confirmar Pagamento</h2>
 
     <p id="modalPagamentoResumo" class="modal-resumo"></p>
 
     <div id="campoValorPagarAddon" class="oculto">
-      <input type="number" id="valorPagarAddon" placeholder="Valor a pagar" min="0">
+      <div class="pg-resumo">
+        <div class="pg-linha">
+          <span>Add-on</span>
+          <strong id="pgValorAddon">R$ 0,00</strong>
+        </div>
+
+        <div class="pg-linha">
+          <span>
+            Em aberto
+            <small id="pgSituacaoAberto"></small>
+          </span>
+          <strong id="pgValorAberto">R$ 0,00</strong>
+        </div>
+
+        <div class="pg-linha pg-total">
+          <span id="pgRotuloTotal">Total a pagar</span>
+          <strong id="pgValorTotal">R$ 0,00</strong>
+        </div>
+      </div>
+
+      <button type="button" class="btn-gray btn-com-icone pg-btn-aberto" onclick="abrirEmAbertoDoPagamento()">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 4h6a1 1 0 0 1 1 1v1H8V5a1 1 0 0 1 1-1Z"/><path d="M8 5H6.5A1.5 1.5 0 0 0 5 6.5v13A1.5 1.5 0 0 0 6.5 21h11a1.5 1.5 0 0 0 1.5-1.5v-13A1.5 1.5 0 0 0 17.5 5H16"/><path d="m9 13 2 2 4-4"/></svg>
+        <span>Conferir Em Aberto</span>
+      </button>
+
+      <label for="valorPagarAddon" class="pg-label">Valor recebido agora <span>(opcional)</span></label>
+
+      <div class="pg-campo">
+        <span class="pg-prefixo">R$</span>
+        <input type="number" id="valorPagarAddon" inputmode="decimal" placeholder="0,00" min="0" step="0.01">
+        <button type="button" class="pg-btn-total" onclick="preencherTotalPagamento()">Total</button>
+      </div>
+
+      <p class="pg-dica">Deixe vazio para só registrar o add-on (fica no Em Aberto).</p>
     </div>
 
     <div class="modal-acoes">
@@ -1267,8 +1364,9 @@
         Confirmar
       </button>
 
-      <button id="btnConfirmarEPagarAddon" class="btn-green oculto" onclick="confirmarPagamentoEPagar()">
-        Confirmar e Pagar
+      <button id="btnConfirmarEPagarAddon" class="btn-green btn-com-icone oculto" onclick="confirmarPagamentoEPagar()">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="6" width="19" height="12" rx="2"/><circle cx="12" cy="12" r="2.5"/><path d="M6 9.5v5M18 9.5v5"/></svg>
+        <span>Registrar pagamento</span>
       </button>
     </div>
   </div>
@@ -4070,33 +4168,87 @@
       }
     }
 
-    if (valorTipo.tipo === 'Add-on') {
-
-      // Resultado das movimentações em aberto do jogador (cash + torneio,
-      // mesmo cálculo da tabela "Movimentações em Aberto") somado ao add-on.
-      // Resultado negativo = jogador deve ao clube.
-      const movsAbertasJogador = movimentacoes.filter(
-        m => m.jogador === jogador.nome && !m.sessao_finalizada_em
-      );
-
-      const { resultado } = calcularResultado(movsAbertasJogador);
-
-      const totalAPagar = -resultado + Number(valorTipo.valor_total);
-
-      resumo += totalAPagar >= 0
-        ? `\n\nTotal a pagar: ${formatarMoeda(totalAPagar)}`
-        : `\n\nTotal a receber: ${formatarMoeda(Math.abs(totalAPagar))}`;
-    }
-
-    document.getElementById('modalPagamentoResumo').textContent = resumo;
-
     const ehAddon = valorTipo.tipo === 'Add-on';
+
+    document.getElementById('modalPagamentoTitulo').textContent = ehAddon ? 'Add-on' : 'Confirmar Pagamento';
+    document.getElementById('modalPagamentoResumo').textContent = ehAddon ? jogador.nome : resumo;
 
     document.getElementById('campoValorPagarAddon').classList.toggle('oculto', !ehAddon);
     document.getElementById('btnConfirmarEPagarAddon').classList.toggle('oculto', !ehAddon);
+    document.getElementById('btnConfirmarPagamento').classList.toggle('oculto', ehAddon);
     document.getElementById('valorPagarAddon').value = '';
 
+    if (ehAddon) atualizarResumoAddon();
+
     document.getElementById('modalPagamento').classList.add('aberto');
+
+    if (ehAddon) document.getElementById('valorPagarAddon').focus();
+  }
+
+  // Resultado das movimentações em aberto do jogador (cash + torneio, mesmo
+  // cálculo da tabela "Movimentações em Aberto") somado ao add-on.
+  // Resultado negativo = jogador deve ao clube.
+  function totaisAddonPendente() {
+
+    const { jogador, valorTipo } = pagamentoPendente;
+
+    const movsAbertasJogador = movimentacoes.filter(
+      m => m.jogador === jogador.nome && !m.sessao_finalizada_em
+    );
+
+    const { resultado } = calcularResultado(movsAbertasJogador);
+
+    const valorAddon = Number(valorTipo.valor_total);
+
+    return { resultado, valorAddon, totalAPagar: -resultado + valorAddon };
+  }
+
+  function atualizarResumoAddon() {
+
+    if (!pagamentoPendente || pagamentoPendente.valorTipo.tipo !== 'Add-on') return;
+
+    const { resultado, valorAddon, totalAPagar } = totaisAddonPendente();
+
+    document.getElementById('pgValorAddon').textContent = formatarMoeda(valorAddon);
+    document.getElementById('pgValorAberto').textContent = formatarMoeda(Math.abs(resultado));
+    document.getElementById('pgSituacaoAberto').textContent =
+      Math.abs(resultado) < 0.005 ? 'sem pendências' : (resultado < 0 ? 'jogador deve' : 'clube deve ao jogador');
+
+    document.getElementById('pgRotuloTotal').textContent = totalAPagar >= 0 ? 'Total a pagar' : 'Total a receber';
+    document.getElementById('pgValorTotal').textContent = formatarMoeda(Math.abs(totalAPagar));
+  }
+
+  document.getElementById('valorPagarAddon').addEventListener('keydown', e => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      document.getElementById('btnConfirmarEPagarAddon').click();
+    }
+  });
+
+  function preencherTotalPagamento() {
+
+    if (!pagamentoPendente) return;
+
+    const { totalAPagar } = totaisAddonPendente();
+    const campo = document.getElementById('valorPagarAddon');
+
+    campo.value = totalAPagar > 0 ? (Math.round(totalAPagar * 100) / 100).toFixed(2) : '';
+    campo.focus();
+  }
+
+  // Abre o modal "Em Aberto" do jogador (js/historico-jogador.js) por cima do
+  // add-on, para conferir antes de receber. Se lançar algo lá, o total do
+  // add-on é recalculado.
+  function abrirEmAbertoDoPagamento() {
+
+    if (!pagamentoPendente) return;
+
+    abrirHistoricoJogador(pagamentoPendente.jogador.nome, {
+      aoMudar: async () => {
+        await carregarDados();
+        atualizarResumoAddon();
+      }
+    });
   }
 
   function fecharModalPagamento() {
@@ -4185,14 +4337,34 @@
     carregarDados();
   }
 
+  // Botão "Registrar pagamento" do add-on: sem valor, só registra a entrada
+  // do add-on (fica no Em Aberto); com valor, registra também o pagamento.
   async function confirmarPagamentoEPagar() {
 
     if (!pagamentoPendente) return;
 
-    const valor = parseFloat(document.getElementById('valorPagarAddon').value);
+    // Enter no campo também chega aqui: não registra duas vezes.
+    if (document.getElementById('btnConfirmarEPagarAddon').classList.contains('disabled')) return;
+
+    const campo = document.getElementById('valorPagarAddon');
+    const texto = campo.value.trim();
+
+    // Campo number com algo inválido digitado devolve '' — não pode virar
+    // "só add-on" sem o operador perceber.
+    if (texto === '' && campo.validity.badInput) {
+      await mostrarAlerta('Valor inválido. Use só números (ex.: 50 ou 50.50) ou deixe vazio para só registrar o add-on');
+      return;
+    }
+
+    if (texto === '') {
+      await confirmarPagamento();
+      return;
+    }
+
+    const valor = Math.round(parseFloat(texto) * 100) / 100;
 
     if (isNaN(valor) || valor <= 0) {
-      await mostrarAlerta('Informe um valor válido para pagar');
+      await mostrarAlerta('Informe um valor válido ou deixe o campo vazio para só registrar o add-on');
       return;
     }
 
