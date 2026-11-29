@@ -113,125 +113,85 @@
 
 </div>
 
-<!-- Alerta / confirmação -->
+
+<!-- Alerta / confirmação (funções em js/comum.js) -->
 <div id="modalAlerta" class="modal-overlay">
   <div class="modal-box" style="max-width:380px;">
     <h2>Aviso</h2>
-    <p id="alertaTexto" class="modal-resumo"></p>
-    <div class="modal-acoes"><button class="btn-dark" style="flex:1;" onclick="responderAlerta()">OK</button></div>
+    <p id="alertaMensagem" class="modal-resumo"></p>
+    <div class="modal-acoes"><button class="btn-dark" style="flex:1;" data-fechar-modal onclick="confirmarAlerta()">OK</button></div>
   </div>
 </div>
 
 <div id="modalConfirm" class="modal-overlay">
   <div class="modal-box" style="max-width:380px;">
     <h2>Confirmar</h2>
-    <p id="confirmTexto" class="modal-resumo"></p>
+    <p id="confirmMensagem" class="modal-resumo"></p>
     <div class="modal-acoes">
-      <button class="btn-gray" onclick="responderConfirm(false)">Cancelar</button>
+      <button class="btn-gray" data-fechar-modal onclick="responderConfirm(false)">Cancelar</button>
       <button class="btn-dark" onclick="responderConfirm(true)">Confirmar</button>
     </div>
   </div>
 </div>
 
 <script>
-  let jogadores = [];
+  // escapeHtml, mostrarAlerta, mostrarConfirm, paraCentavos, textoSaldo e o
+  // fechar com ESC (js/menu.js) vêm dos arquivos compartilhados.
+
   let movimentacoes = [];   // só as em aberto (sessão não finalizada)
-  let torneios = [];
-  let adminLiberado = false;
+  let carregou = false;
+  let erroCarga = false;
 
+  // Só as colunas que a lista usa (o modal do jogador busca as dele).
+  const COLUNAS_EM_ABERTO = 'id,jogador,jogador_id,tipo,valor,pago,torneio_id';
 
-  // ---------- utilitários ----------
+  // ---------- valores (centavos inteiros) ----------
 
-  function escapeHtml(texto) {
-    return String(texto ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  function htmlValor(c, { zeroComTraco = false } = {}) {
+    if (c === 0) return `<span class="ea-zero">${zeroComTraco ? '-' : formatarMoeda(0)}</span>`;
+    return `<span class="${c > 0 ? 'positivo' : 'negativo'}">${textoSaldo(deCentavos(c))}</span>`;
   }
 
-  // Reais arredondados a centavos (js/comum.js: arredonda meio centavo como o banco).
-  function centavos(valor) {
-    return arredondarReais(valor);
+  function textoValor(c) {
+    return textoSaldo(deCentavos(c));
   }
-
-  function htmlValor(valor, { zeroComTraco = false } = {}) {
-    const v = centavos(valor);
-    if (Math.abs(v) < 0.005) return zeroComTraco ? '<span class="ea-zero">-</span>' : `<span class="ea-zero">${formatarMoeda(0)}</span>`;
-    return `<span class="${v > 0 ? 'positivo' : 'negativo'}">${v > 0 ? '+' : '-'} ${formatarMoeda(Math.abs(v))}</span>`;
-  }
-
-  function textoValor(valor) {
-    const v = centavos(valor);
-    if (Math.abs(v) < 0.005) return formatarMoeda(0);
-    return `${v > 0 ? '+' : '-'} ${formatarMoeda(Math.abs(v))}`;
-  }
-
-  let resolverAlerta = null;
-  let resolverConfirm = null;
-
-  function mostrarAlerta(texto) {
-    document.getElementById('alertaTexto').textContent = texto;
-    document.getElementById('modalAlerta').classList.add('aberto');
-    return new Promise(r => { resolverAlerta = r; });
-  }
-
-  function responderAlerta() {
-    document.getElementById('modalAlerta').classList.remove('aberto');
-    if (resolverAlerta) resolverAlerta();
-    resolverAlerta = null;
-  }
-
-  function mostrarConfirm(texto) {
-    document.getElementById('confirmTexto').textContent = texto;
-    document.getElementById('modalConfirm').classList.add('aberto');
-    return new Promise(r => { resolverConfirm = r; });
-  }
-
-  function responderConfirm(valor) {
-    document.getElementById('modalConfirm').classList.remove('aberto');
-    if (resolverConfirm) resolverConfirm(valor);
-    resolverConfirm = null;
-  }
-
-  function fecharModal(id) { document.getElementById(id).classList.remove('aberto'); }
 
   // ---------- cálculo (mesma regra das outras páginas) ----------
 
   // Pagamento positivo = jogador pagou (saldo +). Negativo = clube pagou o
-  // jogador ou dívida lançada (modalidade 'Dívida'): saldo -.
+  // jogador ou dívida lançada (modalidade 'Cobrança'): saldo -.
   function ehPagamento(mov) { return mov.tipo === 'Pagamento'; }
 
-  function separarMovs(movs) {
-    const cash = movs.filter(m => !ehPagamento(m) && !m.torneio_id);
-    const torneio = movs.filter(m => !ehPagamento(m) && m.torneio_id);
-    const pagamentos = movs.filter(ehPagamento);
-    return { cash, torneio, pagamentos };
+  // calcularResultadoMovimentacoes (js/comum.js) soma em centavos inteiros.
+  function resultadoCentavos(movs) {
+    return paraCentavos(calcularResultadoMovimentacoes(movs).resultado);
   }
 
-  function somaPagamentos(pagamentos) {
-    return pagamentos.reduce((s, m) => s + Number(m.valor), 0);
-  }
-
-  function nomeTorneio(id) {
-    return torneios.find(t => String(t.id) === String(id))?.nome || 'Torneio';
-  }
-
+  // Uma linha por jogador, agrupada pelo código (o nome pode mudar).
   function linhasPorJogador() {
 
-    const porNome = new Map();
+    const porId = new Map();
 
     movimentacoes.forEach(m => {
-      if (!porNome.has(m.jogador)) porNome.set(m.jogador, []);
-      porNome.get(m.jogador).push(m);
+      const chave = String(m.jogador_id);
+      if (!porId.has(chave)) porId.set(chave, { jogadorId: m.jogador_id, nome: m.jogador, movs: [] });
+      const grupo = porId.get(chave);
+      grupo.nome = m.jogador; // em ordem de id: fica o nome mais recente
+      grupo.movs.push(m);
     });
 
-    return [...porNome.entries()]
-      .map(([nome, movs]) => {
-        const { cash, torneio, pagamentos } = separarMovs(movs);
+    return [...porId.values()]
+      .map(g => {
+        const cash = g.movs.filter(m => !ehPagamento(m) && !m.torneio_id);
+        const torneio = g.movs.filter(m => !ehPagamento(m) && m.torneio_id);
         return {
-          nome,
-          movs,
-          cash: calcularResultadoMovimentacoes(cash).resultado,
-          torneio: calcularResultadoMovimentacoes(torneio).resultado,
-          pago: somaPagamentos(pagamentos),
-          resultado: calcularResultadoMovimentacoes(movs).resultado
+          ...g,
+          temCash: cash.length > 0,
+          temTorneio: torneio.length > 0,
+          cash: resultadoCentavos(cash),
+          torneio: resultadoCentavos(torneio),
+          pago: g.movs.filter(ehPagamento).reduce((s, m) => s + paraCentavos(m.valor), 0),
+          resultado: resultadoCentavos(g.movs)
         };
       })
       .sort((a, b) => a.nome.localeCompare(b.nome));
@@ -245,44 +205,58 @@
 
   async function carregarDadosAgora() {
 
-    // A lista usa só as movimentações (o nome do jogador vem nelas); o
-    // cadastro de jogadores não era usado e deixou de ser baixado.
-    movimentacoes = await buscarTodas(() => client
-      .from('movimentacoes')
-      .select(COLUNAS_MOV)
-      .is('sessao_finalizada_em', null)
-      .order('id', { ascending: true })) || [];
-
-    const { data: torneiosDB } = await client.from('torneios').select('id,nome');
-    torneios = torneiosDB || [];
+    try {
+      movimentacoes = await buscarTodas(() => client
+        .from('movimentacoes')
+        .select(COLUNAS_EM_ABERTO)
+        .is('sessao_finalizada_em', null)
+        .order('id', { ascending: true }));
+      carregou = true;
+      erroCarga = false;
+    } catch (erro) {
+      erroCarga = true;
+      renderizar();
+      throw erro;   // executarSerial registra e mostra "Erro ao atualizar"
+    }
 
     renderizar();
   }
 
   // ---------- lista ----------
 
+  function mostrarMensagemLista(html) {
+    document.getElementById('tabelaAbertas').innerHTML = `<tr><td colspan="5" style="color:var(--apagado);">${html}</td></tr>`;
+    document.getElementById('tabelaAbertasMobile').innerHTML = `<p style="color:var(--apagado);padding:8px 0;">${html}</p>`;
+  }
+
   function renderizar() {
+
+    // Falhou antes de carregar qualquer coisa: avisa em vez de ficar em "-".
+    if (!carregou) {
+      if (erroCarga) {
+        mostrarMensagemLista('Não foi possível carregar as movimentações. <button type="button" class="btn-gray" data-tentar-de-novo>Tentar de novo</button>');
+      }
+      return;
+    }
 
     const termo = normalizarBusca(document.getElementById('pesquisaAberto').value).trim();
     const todas = linhasPorJogador();
     const linhas = termo ? todas.filter(l => normalizarBusca(l.nome).includes(termo)) : todas;
 
-    document.getElementById('kpiJogadores').textContent = todas.length;
-    document.getElementById('kpiReceber').textContent = formatarMoeda(Math.abs(todas.filter(l => l.resultado < -0.005).reduce((s, l) => s + l.resultado, 0)));
-    document.getElementById('kpiPagar').textContent = formatarMoeda(todas.filter(l => l.resultado > 0.005).reduce((s, l) => s + l.resultado, 0));
+    const receber = todas.filter(l => l.resultado < 0).reduce((s, l) => s - l.resultado, 0);
+    const pagar = todas.filter(l => l.resultado > 0).reduce((s, l) => s + l.resultado, 0);
 
-    const tabela = document.getElementById('tabelaAbertas');
-    const mobile = document.getElementById('tabelaAbertasMobile');
+    document.getElementById('kpiJogadores').textContent = todas.length;
+    document.getElementById('kpiReceber').textContent = formatarMoeda(deCentavos(receber));
+    document.getElementById('kpiPagar').textContent = formatarMoeda(deCentavos(pagar));
 
     if (linhas.length === 0) {
-      const msg = termo ? 'Nenhum jogador encontrado.' : 'Nenhuma movimentação em aberto.';
-      tabela.innerHTML = `<tr><td colspan="5" style="color:var(--apagado);">${msg}</td></tr>`;
-      mobile.innerHTML = `<p style="color:var(--apagado);padding:8px 0;">${msg}</p>`;
+      mostrarMensagemLista(termo ? 'Nenhum jogador encontrado.' : 'Nenhuma movimentação em aberto.');
     } else {
 
-      tabela.innerHTML = linhas.map(l => `
+      document.getElementById('tabelaAbertas').innerHTML = linhas.map(l => `
         <tr>
-          <td class="jogador-clicavel" data-nome="${escapeHtml(l.nome)}">${escapeHtml(l.nome)}</td>
+          <td class="jogador-clicavel" data-id="${escapeHtml(l.jogadorId)}" data-nome="${escapeHtml(l.nome)}">${escapeHtml(l.nome)}</td>
           <td class="col-num">${htmlValor(l.cash, { zeroComTraco: true })}</td>
           <td class="col-num">${htmlValor(l.torneio, { zeroComTraco: true })}</td>
           <td class="col-num">${htmlValor(l.pago, { zeroComTraco: true })}</td>
@@ -290,15 +264,15 @@
         </tr>
       `).join('');
 
-      mobile.innerHTML = linhas.map(l => {
+      document.getElementById('tabelaAbertasMobile').innerHTML = linhas.map(l => {
         const partes = [];
-        if (l.movs.some(m => !ehPagamento(m) && !m.torneio_id)) partes.push(`Cash ${textoValor(l.cash)}`);
-        if (l.movs.some(m => !ehPagamento(m) && m.torneio_id)) partes.push(`Torneio ${textoValor(l.torneio)}`);
-        if (Math.abs(l.pago) >= 0.005) partes.push(`Lançado ${textoValor(l.pago)}`);
+        if (l.temCash) partes.push(`Cash ${textoValor(l.cash)}`);
+        if (l.temTorneio) partes.push(`Torneio ${textoValor(l.torneio)}`);
+        if (l.pago !== 0) partes.push(`Lançado ${textoValor(l.pago)}`);
         return `
           <div class="linha-desfazer">
             <div class="linha-desfazer-info">
-              <strong class="jogador-clicavel" data-nome="${escapeHtml(l.nome)}">${escapeHtml(l.nome)}</strong>
+              <strong class="jogador-clicavel" data-id="${escapeHtml(l.jogadorId)}" data-nome="${escapeHtml(l.nome)}">${escapeHtml(l.nome)}</strong>
               ${partes.join(' · ')}
             </div>
             <div class="linha-desfazer-valor">
@@ -312,27 +286,25 @@
     agendarRecargaHistoricoJogador();
   }
 
-  function tratarCliqueJogador(e) {
+  // Clique no nome abre o modal do jogador (js/historico-jogador.js) pelo
+  // código: não precisa procurar pelo nome e não quebra se ele mudar.
+  function tratarCliqueLista(e) {
+    if (e.target.closest('[data-tentar-de-novo]')) {
+      carregarDados();
+      return;
+    }
     const el = e.target.closest('.jogador-clicavel');
-    if (el) abrirModalJogador(el.dataset.nome);
+    if (!el) return;
+    abrirHistoricoJogador(el.dataset.nome, {
+      jogadorId: Number(el.dataset.id),
+      aoMudar: () => carregarDados()
+    });
   }
 
-  document.getElementById('tabelaAbertas').addEventListener('click', tratarCliqueJogador);
-  document.getElementById('tabelaAbertasMobile').addEventListener('click', tratarCliqueJogador);
+  document.getElementById('tabelaAbertas').addEventListener('click', tratarCliqueLista);
+  document.getElementById('tabelaAbertasMobile').addEventListener('click', tratarCliqueLista);
 
-  // ---------- modal do jogador (js/historico-jogador.js) ----------
-
-  function abrirModalJogador(nome) {
-    abrirHistoricoJogador(nome, { aoMudar: () => carregarDados() });
-  }
-
-  // ---------- teclado / início ----------
-
-  document.addEventListener('keydown', e => {
-    if (e.key !== 'Escape') return;
-    if (document.getElementById('modalConfirm').classList.contains('aberto')) return responderConfirm(false);
-    if (document.getElementById('modalAlerta').classList.contains('aberto')) return responderAlerta();
-  });
+  // ---------- início ----------
 
   client.auth.onAuthStateChange((event, session) => {
     if (!session && event === 'SIGNED_OUT') {
@@ -342,27 +314,39 @@
 
   (async function inicializar() {
 
-    const { data } = await client.auth.getSession();
+    try {
 
-    if (!data.session) {
-      window.location.href = 'login.html?redirect=' + encodeURIComponent('em-aberto.html');
-      return;
+      const { data, error } = await client.auth.getSession();
+
+      if (error) throw error;
+
+      if (!data.session) {
+        window.location.href = 'login.html?redirect=' + encodeURIComponent('em-aberto.html');
+        return;
+      }
+
+      document.getElementById('btnDesfazer').classList.remove('disabled');
+
+      // Vindo do selo 'Em aberto' do Relatório: já abre filtrado no jogador.
+      const buscaInicial = new URLSearchParams(location.search).get('busca');
+      if (buscaInicial) document.getElementById('pesquisaAberto').value = buscaInicial;
+
+      // Uma carga só ao abrir: usa a que o Realtime faz ao conectar (js/comum.js).
+      // Só ouve movimentacoes: os nomes vêm nelas (o relógio do torneio, que
+      // grava em torneios, não recarrega mais esta tela).
+      await iniciarRealtimeComCarga({
+        nome: 'em-aberto-realtime',
+        tabelas: ['movimentacoes'],
+        aoMudar: () => carregarDados(),
+        cargaInicial: () => carregarDados()
+      });
+
+    } catch (erro) {
+      console.error(erro);
+      erroCarga = true;
+      renderizar();
+      await mostrarAlerta('Não foi possível abrir o Em Aberto. Confira a internet e atualize a página.');
     }
-
-    adminLiberado = true;
-    document.getElementById('btnDesfazer').classList.remove('disabled');
-
-    // Vindo do selo 'Em aberto' do Relatório: já abre filtrado no jogador.
-    const buscaInicial = new URLSearchParams(location.search).get('busca');
-    if (buscaInicial) document.getElementById('pesquisaAberto').value = buscaInicial;
-
-    // Uma carga só ao abrir: usa a que o Realtime faz ao conectar (js/comum.js).
-    await iniciarRealtimeComCarga({
-      nome: 'em-aberto-realtime',
-      tabelas: ['movimentacoes', 'torneios'],
-      aoMudar: () => carregarDados(),
-      cargaInicial: () => carregarDados()
-    });
   })();
 </script>
 

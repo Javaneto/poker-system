@@ -81,7 +81,11 @@ const MENSAGENS_ERRO_BANCO = {
   FICHAS_INSUFICIENTES: 'O valor é maior que as fichas na mesa (mudou em outro aparelho).',
   JOGADORES_SENTADOS: 'Ainda há jogadores sentados. Levante todos antes de encerrar.',
   FICHAS_NA_MESA: 'As fichas da mesa não estão zeradas. Confira os lançamentos antes de encerrar.',
-  TEM_MOVIMENTACOES: 'Esta mesa tem movimentações e não pode ser excluída.'
+  TEM_MOVIMENTACOES: 'Esta mesa tem movimentações e não pode ser excluída.',
+  // Conta do jogador (sql/025)
+  VALOR_INVALIDO: 'Valor inválido: maior que zero, até R$ 1.000.000,00, com no máximo 2 casas.',
+  MOTIVO_OBRIGATORIO: 'Informe a descrição / motivo do débito.',
+  JOGADOR_NAO_ENCONTRADO: 'Este jogador não existe mais no cadastro (foi excluído em outro aparelho).'
 };
 
 // Mensagem para o operador: recusa conhecida do banco ou a padrão.
