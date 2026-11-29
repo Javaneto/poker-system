@@ -85,7 +85,12 @@ const MENSAGENS_ERRO_BANCO = {
   // Conta do jogador (sql/025)
   VALOR_INVALIDO: 'Valor inválido: maior que zero, até R$ 1.000.000,00, com no máximo 2 casas.',
   MOTIVO_OBRIGATORIO: 'Informe a descrição / motivo do débito.',
-  JOGADOR_NAO_ENCONTRADO: 'Este jogador não existe mais no cadastro (foi excluído em outro aparelho).'
+  JOGADOR_NAO_ENCONTRADO: 'Este jogador não existe mais no cadastro (foi excluído em outro aparelho).',
+  // Torneios (sql/026)
+  NOME_OBRIGATORIO: 'Informe o nome do torneio.',
+  VALORES_OBRIGATORIOS: 'Informe ao menos um tipo de entrada com valor.',
+  VALOR_TORNEIO_INVALIDO: 'Confira os valores: de R$ 0 a R$ 1.000.000,00, no máximo 2 casas, rake não maior que o valor, fichas e limites sem número negativo.',
+  TORNEIO_NAO_ENCONTRADO: 'Este torneio não existe mais (foi excluído em outro aparelho).'
 };
 
 // Mensagem para o operador: recusa conhecida do banco ou a padrão.
