@@ -1301,10 +1301,6 @@
 </div>
 
 <script>
-  console.log('Sistema de torneio iniciado');
-
-  console.log('Supabase conectado');
-
   const ICONES_SVG = {
     play: '<svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>',
     pause: '<svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor"><rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/></svg>',
@@ -1345,14 +1341,21 @@
     { chave: 'bounty', nome: 'Bounty (K.O.)' }
   ];
 
-  const NOMES_BUYIN = ['Buy-in', 'Free', 'Buy-in Free', 'Buy-in Duplo', 'Buy-in Triplo'];
+  // Tipos gravados em tipo_registro (mesmos da TV e do banco, sql/027).
+  // NOMES_BUYIN também é usado por js/torneio-extras.js.
+  const NOMES_BUYIN = TS_NOMES_BUYIN;
   const NOMES_REBUY = ['Rebuy', 'Rebuy Duplo', 'Rebuy Triplo'];
+  // Tipos de torneio_valores que viram opção de Registro / de Rebuy.
+  const VALORES_REGISTRO = ['Buy-in', 'Free', 'Buy-in Free', 'Duplo', 'Triplo'];
+  const VALORES_REBUY = ['Rebuy', 'Duplo', 'Triplo'];
 
-  let jogadores = [];
+  // Sessão do diretor (login.html). Também lido por js/torneio-extras.js e
+  // js/torneio-premiacao.js.
+  let adminLiberado = false;
+
+  let jogadores = []; // cadastro sem CPF/telefone (busca por dígitos no banco)
   let torneioAtual = null;
   let valoresTorneio = [];
-  let todosTorneios = [];
-  let todosValoresTorneios = [];
   let estruturasPremiacao = [];
   let estruturasBlinds = [];
   // Sempre ativos: não aparecem na lista de Tipos de Registro e não podem ser desabilitados.
@@ -1366,12 +1369,6 @@
   // As telas de Premiação, Blinds e Limites servem a dois lugares:
   // 'torneio' = Configurar (torneio atual) · 'padrao' = Estruturas de Torneio.
   let modoEdicaoEstruturas = 'torneio';
-
-  const AVISO_SQL_005 = 'Para salvar padrões e limites, rode antes o arquivo sql/005_padroes_e_limites.sql no Supabase.';
-
-  function erroColunaNova(erro) {
-    return /padrao_torneio|limite_rebuy|limite_addon/.test(erro?.message || '') || erro?.code === 'PGRST204' || erro?.code === '42703';
-  }
 
   function lerLimiteInput(id) {
     const valor = document.getElementById(id).value.trim();
@@ -1421,7 +1418,7 @@
 
     if (error) {
       console.error(error);
-      await mostrarAlerta(erroColunaNova(error) ? AVISO_SQL_005 : 'Erro ao salvar o padrão');
+      await mostrarAlerta('Erro ao salvar o padrão. Tente de novo.');
       return false;
     }
 
@@ -1431,12 +1428,59 @@
 
   let movimentacoesTorneio = [];
   let resultadosTorneio = []; // torneio_resultados: colocações / eliminações
-  let movimentacoes = [];
   let pagamentoTipoSelecionado = null;
+
+  function travarBotao(btn, travar) {
+    btn.disabled = travar;
+    btn.classList.toggle('disabled', travar);
+  }
+
+  // Aviso de erro ao gravar: queda de rede, recusa do banco ou a mensagem padrão.
+  function mensagemErroGravar(error, padrao) {
+    if (erroDeRede(error)) {
+      return 'Sem resposta do servidor. Não dá para saber se foi gravado. Quando a internet voltar, toque no botão de novo: não grava duas vezes.';
+    }
+    return mensagemErroBanco(error, padrao);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Relógio do torneio
+  // ---------------------------------------------------------------------------
+  // O estado fica no banco (nível, segundos restantes, início, intervalo). A
+  // tela só calcula a exibição, com a hora do servidor (como a TV), usando as
+  // funções ts* de js/torneio-stats.js. Toda mudança passa por funções do
+  // banco (sql/026 e sql/027): elas usam a hora do banco e recusam quando
+  // outra tela mexeu no relógio desde que esta leu.
 
   let relogioIntervalId = null;
   let relogioSincIntervalId = null;
-  let avancoNivelEmAndamento = false;
+
+  let diferencaServidorMs = 0; // hora do banco − hora do aparelho
+  let horaSincronizadaEm = 0;
+
+  function agoraServidorMs() {
+    return Date.now() + diferencaServidorMs;
+  }
+
+  function ajustarDiferencaServidor(horaServidor, inicio, fim) {
+    const servidor = new Date(horaServidor).getTime();
+    // Resposta lenta demais não serve para medir a diferença.
+    if (!Number.isFinite(servidor) || fim - inicio > 5000) return;
+    diferencaServidorMs = servidor - (inicio + fim) / 2;
+    horaSincronizadaEm = Date.now();
+  }
+
+  async function sincronizarHoraServidor() {
+    try {
+      const inicio = Date.now();
+      const { data, error } = await client.rpc('agora_servidor');
+      const fim = Date.now();
+      if (error) throw error;
+      ajustarDiferencaServidor(data, inicio, fim);
+    } catch (erro) {
+      console.error('Erro ao ler a hora do servidor:', erro);
+    }
+  }
 
   function obterNiveisTorneioAtual() {
 
@@ -1444,44 +1488,11 @@
 
     const estrutura = estruturasBlinds.find(e => e.id === torneioAtual.estrutura_blinds_id);
 
-    return estrutura ? (estrutura.niveis || []) : [];
+    return estrutura && Array.isArray(estrutura.niveis) ? estrutura.niveis : [];
   }
 
-  function calcularSegundosRestantesClock() {
-
-    if (!torneioAtual) return 0;
-
-    const niveis = obterNiveisTorneioAtual();
-
-    if (niveis.length === 0) return 0;
-
-    const indiceAtual = Math.min(torneioAtual.relogio_nivel_atual || 0, niveis.length - 1);
-    const nivel = niveis[indiceAtual];
-
-    const base = torneioAtual.relogio_segundos_restantes ?? ((nivel?.duracao || 0) * 60);
-
-    if (!torneioAtual.relogio_rodando || !torneioAtual.relogio_iniciado_em) {
-      return base;
-    }
-
-    const decorrido = Math.floor((Date.now() - new Date(torneioAtual.relogio_iniciado_em).getTime()) / 1000);
-
-    return Math.max(base - decorrido, 0);
-  }
-
-  function calcularNovoTempoDecorridoAcumulado() {
-
-    if (!torneioAtual) return 0;
-
-    const acumulado = Number(torneioAtual.tempo_decorrido_segundos) || 0;
-
-    if (!torneioAtual.relogio_rodando || !torneioAtual.relogio_iniciado_em) {
-      return acumulado;
-    }
-
-    const decorridoDesdeInicio = Math.floor((Date.now() - new Date(torneioAtual.relogio_iniciado_em).getTime()) / 1000);
-
-    return acumulado + Math.max(decorridoDesdeInicio, 0);
+  function segundosRestantesRelogio() {
+    return tsSegundosRestantes(torneioAtual, obterNiveisTorneioAtual(), agoraServidorMs()) ?? 0;
   }
 
   function formatarTempoRelogio(segundos) {
@@ -1502,40 +1513,12 @@
     return `${String(h).padStart(2, '0')}:${String(min).padStart(2, '0')}`;
   }
 
-  function calcularSegundosAteProximoIntervalo() {
-
-    if (!torneioAtual) return null;
-
-    const niveis = obterNiveisTorneioAtual();
-
-    if (niveis.length === 0) return null;
-
-    const indiceAtual = Math.min(torneioAtual.relogio_nivel_atual || 0, niveis.length - 1);
-    const emIntervalo = !!torneioAtual.relogio_em_intervalo;
-
-    if (emIntervalo) return 0;
-
-    const restanteAtual = calcularSegundosRestantesClock();
-    const nivelAtual = niveis[indiceAtual];
-
-    if (Number(nivelAtual?.pausa) > 0) {
-      return restanteAtual;
-    }
-
-    let acumulado = restanteAtual;
-
-    for (let i = indiceAtual + 1; i < niveis.length; i++) {
-
-      acumulado += (niveis[i].duracao || 0) * 60;
-
-      if (Number(niveis[i].pausa) > 0) {
-        return acumulado;
-      }
-    }
-
-    return null;
+  function textoNivel(nivel) {
+    return `${nivel.sb}/${nivel.bb} - ${nivel.ante || 0}`;
   }
 
+  // Estatísticas que só mudam com os dados (chamada pelo atualizarTela, não
+  // a cada segundo).
   function atualizarEstatisticasTorneio() {
 
     const painel = document.getElementById('painelEstatisticasTorneio');
@@ -1549,14 +1532,6 @@
 
     painel.classList.remove('oculto');
 
-    const niveis = obterNiveisTorneioAtual();
-    const indiceAtual = Math.min(torneioAtual.relogio_nivel_atual || 0, Math.max(niveis.length - 1, 0));
-    const nivelProximo = niveis[indiceAtual + 1];
-
-    document.getElementById('statProximoBlind').textContent = nivelProximo
-      ? `${nivelProximo.sb}/${nivelProximo.bb} - ${nivelProximo.ante || 0}`
-      : (niveis.length > 0 ? 'Último nível' : '-');
-
     // Contador de eliminação: restantes / registrados (ex.: 9/10).
     const resumoJogadores = tsResumoJogadores(movimentacoesTorneio, resultadosTorneio);
 
@@ -1569,40 +1544,47 @@
       ? tsFormatarFichas(tsAvgStack(chipCount, resumoJogadores.restantes))
       : '-';
 
-    const entradas = movimentacoesTorneio.filter(
-      m => m.tipo === 'Entrada' || m.tipo === 'Registro' || m.tipo === 'Rebuy'
+    // Entradas sem Add-on (lançamentos antigos 'Entrada' guardam o tipo em tipo_registro).
+    document.getElementById('statEntradas').textContent = movimentacoesTorneio.filter(m =>
+      m.tipo === 'Registro' || m.tipo === 'Rebuy' || (m.tipo === 'Entrada' && m.tipo_registro !== 'Add-on')
     ).length;
-
-    document.getElementById('statEntradas').textContent = entradas;
-
-    const segundosDecorridos = calcularNovoTempoDecorridoAcumulado();
-
-    document.getElementById('statTempoDecorrido').textContent = formatarTempoDecorrido(segundosDecorridos);
-
-    const segundosProximoIntervalo = calcularSegundosAteProximoIntervalo();
-
-    document.getElementById('statProximoIntervalo').textContent = segundosProximoIntervalo === null
-      ? 'Nenhum programado'
-      : formatarTempoRelogio(segundosProximoIntervalo);
 
     const bounty = valoresTorneio.find(v => v.tipo === 'Bounty (K.O.)');
 
     document.getElementById('statBounty').textContent = (bounty && Number(bounty.valor_total) > 0)
-      ? `${formatarMoeda(Number(bounty.valor_total))}`
+      ? formatarMoeda(Number(bounty.valor_total))
       : 'N/D';
 
-    const totalPrizeStat = tsPremioTotal(movimentacoesTorneio, torneioAtual);
-
-    document.getElementById('statPremioTotal').textContent = `${formatarMoeda(totalPrizeStat)}`;
+    document.getElementById('statPremioTotal').textContent = formatarMoeda(tsPremioTotal(movimentacoesTorneio, torneioAtual));
 
     atualizarRakeAcumulado();
 
     document.getElementById('linhasPremiosInfo').innerHTML = premiosTorneioAtual().map(p => `
       <div class="painel-info-linha">
-        <span>${p.posicao}º Colocado</span>
+        <span>${Number(p.posicao)}º Colocado</span>
         <span>${escapeHtml(tsTextoPremio(p, formatarMoedaSemZeros))}</span>
       </div>
     `).join('');
+  }
+
+  // Tempos do painel: a cada segundo, junto com o relógio.
+  function atualizarTemposEstatisticas(niveis, agora) {
+
+    if (!torneioAtual) return;
+
+    const nivelProximo = niveis[tsIndiceNivel(torneioAtual, niveis) + 1];
+
+    document.getElementById('statProximoBlind').textContent = nivelProximo
+      ? textoNivel(nivelProximo)
+      : (niveis.length > 0 ? 'Último nível' : '-');
+
+    document.getElementById('statTempoDecorrido').textContent = formatarTempoDecorrido(tsTempoDecorrido(torneioAtual, agora));
+
+    const ateIntervalo = tsSegundosAteProximoIntervalo(torneioAtual, niveis, agora);
+
+    document.getElementById('statProximoIntervalo').textContent = ateIntervalo === null
+      ? 'Nenhum programado'
+      : (torneioAtual.relogio_em_intervalo ? 'Agora' : formatarTempoRelogio(ateIntervalo));
   }
 
   // Premiação final por posição do torneio atual (manual ou da estrutura).
@@ -1612,43 +1594,48 @@
     return tsPremiosTorneio(torneioAtual, tsPremioTotal(movimentacoesTorneio, torneioAtual), estrutura);
   }
 
-
+  // R$ 100 (sem centavos quando são zero) ou R$ 100,50. Arredonda em centavos
+  // como o banco (js/comum.js).
   function formatarMoedaSemZeros(valor) {
 
-    const arredondado = Math.round(Number(valor) * 100) / 100;
+    const centavos = paraCentavos(valor);
 
-    return arredondado.toLocaleString('pt-BR', {
+    return deCentavos(centavos).toLocaleString('pt-BR', {
       style: 'currency',
       currency: 'BRL',
-      minimumFractionDigits: Number.isInteger(arredondado) ? 0 : 2
+      minimumFractionDigits: centavos % 100 === 0 ? 0 : 2
     });
   }
 
+  // Estado do relógio devolvido pelo banco: vale na hora, sem esperar a recarga.
+  function aplicarEstadoTorneio(dados) {
+
+    if (!dados || !torneioAtual || String(dados.id) !== String(torneioAtual.id)) return;
+
+    torneioAtual = { ...torneioAtual, ...dados };
+
+    atualizarRelogioTorneio();
+  }
+
+  // Garantia (aviso do Realtime perdido): a cada 2 min, com a aba visível.
   async function sincronizarRelogioTorneio() {
 
     if (!torneioAtual) return;
 
-    const idConsultado = torneioAtual.id;
+    if (Date.now() - horaSincronizadaEm > 600000) sincronizarHoraServidor();
 
     const { data, error } = await client
       .from('torneios')
-      .select('status, relogio_nivel_atual, relogio_segundos_restantes, relogio_iniciado_em, relogio_rodando, relogio_em_intervalo, relogio_intervalo_avanca_nivel, relogio_segundos_pre_intervalo, tempo_decorrido_segundos')
-      .eq('id', idConsultado)
-      .single();
+      .select('id, status, relogio_nivel_atual, relogio_segundos_restantes, relogio_iniciado_em, relogio_rodando, relogio_em_intervalo, relogio_intervalo_avanca_nivel, relogio_segundos_pre_intervalo, tempo_decorrido_segundos')
+      .eq('id', torneioAtual.id)
+      .maybeSingle();
 
-    if (error || !data) return;
-
-    if (!torneioAtual || torneioAtual.id !== idConsultado) return;
-
-    torneioAtual = { ...torneioAtual, ...data };
-
-    const indiceNaLista = todosTorneios.findIndex(t => t.id === torneioAtual.id);
-
-    if (indiceNaLista !== -1) {
-      todosTorneios[indiceNaLista] = { ...todosTorneios[indiceNaLista], ...data };
+    if (error) {
+      console.error('Erro ao conferir o relógio:', error);
+      return;
     }
 
-    atualizarRelogioTorneio();
+    aplicarEstadoTorneio(data);
   }
 
   function iniciarTickerRelogio() {
@@ -1656,18 +1643,23 @@
     if (relogioIntervalId) return;
 
     relogioIntervalId = setInterval(atualizarRelogioTorneio, 1000);
-    // O relógio é calculado aqui a partir do banco (início, nível, pausa).
-    // Mudanças de outra tela chegam pelo Realtime (tabela torneios), então a
-    // conferência é só uma garantia: a cada 2 min e com a aba visível.
-    // Antes era a cada 3 s e consumia boa parte do plano gratuito.
+
+    // Mudanças de outra tela chegam pelo Realtime (tabela torneios); esta
+    // conferência é só uma garantia.
     relogioSincIntervalId = setInterval(() => {
       if (document.visibilityState === 'visible') sincronizarRelogioTorneio();
     }, 120000);
+
+    // Com a aba escondida o navegador atrasa o timer: ao voltar, redesenha na
+    // hora (o tempo é calculado pela hora, então não fica atrasado).
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState !== 'visible') return;
+      if (Date.now() - horaSincronizadaEm > 600000) sincronizarHoraServidor();
+      atualizarRelogioTorneio();
+    });
   }
 
   function atualizarRelogioTorneio() {
-
-    atualizarEstatisticasTorneio();
 
     const painel = document.getElementById('relogioTorneio');
     const semEstrutura = document.getElementById('relogioSemEstrutura');
@@ -1682,6 +1674,9 @@
     }
 
     const niveis = obterNiveisTorneioAtual();
+    const agora = agoraServidorMs();
+
+    atualizarTemposEstatisticas(niveis, agora);
 
     if (niveis.length === 0) {
       painel.classList.add('oculto');
@@ -1693,238 +1688,253 @@
     semEstrutura.classList.add('oculto');
     painel.classList.remove('oculto');
 
-    const indiceAtual = Math.min(torneioAtual.relogio_nivel_atual || 0, niveis.length - 1);
-    const nivelAtual = niveis[indiceAtual];
+    const nivelAtual = niveis[tsIndiceNivel(torneioAtual, niveis)];
     const emIntervalo = !!torneioAtual.relogio_em_intervalo;
     const estaEncerrado = torneioAtual.status === 'encerrado';
+    const restante = tsSegundosRestantes(torneioAtual, niveis, agora) ?? 0;
+    const travado = restante <= 0 && avancoBloqueadoPara === chaveRelogio(torneioAtual);
 
-    document.getElementById('relogioNivelNumero').textContent = emIntervalo ? '— Intervalo' : (indiceAtual + 1);
-
-    const restante = calcularSegundosRestantesClock();
+    document.getElementById('relogioNivelNumero').textContent = emIntervalo ? '— Intervalo' : (tsIndiceNivel(torneioAtual, niveis) + 1);
 
     document.getElementById('relogioContador').textContent = formatarTempoRelogio(restante);
     document.getElementById('relogioContador').classList.toggle('relogio-contador-intervalo', emIntervalo);
 
     document.getElementById('relogioStatusTexto').textContent = !torneioAtual.relogio_rodando
       ? 'Pausado'
-      : (emIntervalo ? 'Em intervalo' : 'Em andamento');
+      : travado
+        ? 'Parado: o próximo nível não tem duração (corrija a Estrutura de Blinds)'
+        : (emIntervalo ? 'Em intervalo' : 'Em andamento');
 
-    if (emIntervalo) {
-      document.getElementById('relogioBlindsAtual').textContent = 'Intervalo';
-    } else {
-      document.getElementById('relogioBlindsAtual').textContent = `${nivelAtual.sb}/${nivelAtual.bb} - ${nivelAtual.ante || 0}`;
-    }
+    document.getElementById('relogioBlindsAtual').textContent = emIntervalo ? 'Intervalo' : textoNivel(nivelAtual);
 
     const btnPlayPause = document.getElementById('btnRelogioPlayPause');
     const btnIniciarIntervalo = document.getElementById('btnIniciarIntervalo');
     const btnEditar = document.getElementById('btnEditarRelogio');
+    const bloqueado = !adminLiberado || estaEncerrado || relogioAcaoEmAndamento;
 
     document.getElementById('relogioPlayPauseIcone').innerHTML = torneioAtual.relogio_rodando ? ICONES_SVG.pause : ICONES_SVG.play;
     document.getElementById('relogioPlayPauseTexto').textContent = torneioAtual.relogio_rodando ? 'Pausar' : 'Iniciar';
 
-    btnPlayPause.className = 'btn-tile ' + (torneioAtual.relogio_rodando ? 'btn-gray' : 'btn-green')
-      + (adminLiberado && !estaEncerrado ? '' : ' disabled');
+    btnPlayPause.className = 'btn-tile ' + (torneioAtual.relogio_rodando ? 'btn-gray' : 'btn-green') + (bloqueado ? ' disabled' : '');
+    btnPlayPause.disabled = bloqueado;
 
     document.getElementById('intervaloIcone').innerHTML = emIntervalo ? ICONES_SVG.stop : ICONES_SVG.coffee;
     document.getElementById('intervaloTexto').textContent = emIntervalo ? 'Encerrar' : 'Intervalo';
 
-    btnIniciarIntervalo.className = 'btn-tile ' + (emIntervalo ? 'btn-gray' : 'btn-red')
-      + (adminLiberado && !estaEncerrado ? '' : ' disabled');
+    btnIniciarIntervalo.className = 'btn-tile ' + (emIntervalo ? 'btn-gray' : 'btn-red') + (bloqueado ? ' disabled' : '');
+    btnIniciarIntervalo.disabled = bloqueado;
 
-    btnEditar.classList.toggle('disabled', !adminLiberado || estaEncerrado);
+    btnEditar.classList.toggle('disabled', bloqueado);
+    btnEditar.disabled = bloqueado;
 
-    if (adminLiberado && !estaEncerrado && torneioAtual.relogio_rodando && restante <= 0 && !avancoNivelEmAndamento) {
-      executarAvancoNivelClock();
+    if (adminLiberado && !estaEncerrado && podeTentarAvancar(niveis, agora)) {
+      avancarNivelAutomatico();
     }
   }
 
-  let relogioAcaoEmAndamento = false;
+  // ---- Avanço automático (fim do nível ou do intervalo) ----
+  // Pelo banco (avancar_nivel_torneio): ele confere com a hora dele que o
+  // tempo acabou, que há níveis e que o próximo tem duração. Várias telas ao
+  // mesmo tempo (Diretor, TV): só a primeira avança.
+
+  let relogioAcaoEmAndamento = false; // Iniciar/Pausar, Intervalo ou Editar gravando
+  let avancoEmAndamento = false;
+  let avancoBloqueadoPara = null; // estado do relógio em que o banco disse que não dá para avançar
+  let proximaTentativaAvancoEm = 0;
+  let falhasAvanco = 0;
+  const ESPERAS_AVANCO = [5000, 10000, 30000, 60000];
+
+  function chaveRelogio(torneio) {
+    return `${torneio.id}|${torneio.relogio_iniciado_em}`;
+  }
+
+  function podeTentarAvancar(niveis, agora) {
+    return !avancoEmAndamento
+      && !relogioAcaoEmAndamento
+      && Date.now() >= proximaTentativaAvancoEm
+      && avancoBloqueadoPara !== chaveRelogio(torneioAtual)
+      && tsRelogioPrecisaAvancar(torneioAtual, niveis, agora);
+  }
+
+  async function avancarNivelAutomatico() {
+
+    const torneio = torneioAtual;
+
+    avancoEmAndamento = true;
+
+    try {
+      const inicio = Date.now();
+      const { data, error } = await client.rpc('avancar_nivel_torneio', {
+        p_torneio_id: torneio.id,
+        p_iniciado_em_esperado: torneio.relogio_iniciado_em
+      });
+      const fim = Date.now();
+
+      if (error) throw error;
+
+      falhasAvanco = 0;
+
+      if (data?.agora) ajustarDiferencaServidor(data.agora, inicio, fim);
+
+      if (data?.avancou) {
+        aplicarEstadoTorneio(data.torneio);
+        return;
+      }
+
+      if (data?.motivo === 'ainda_nao') {
+        // O relógio desta tela adiantou: espera o que falta pela hora do banco.
+        proximaTentativaAvancoEm = Date.now() + Math.max(Number(data.restante) || 1, 1) * 1000;
+      } else if (data?.motivo === 'sem_niveis' || data?.motivo === 'nivel_sem_duracao') {
+        // Não tenta de novo até o relógio mudar (senão pedia a cada segundo).
+        avancoBloqueadoPara = chaveRelogio(torneio);
+        console.warn('Relógio não avançou:', data.motivo);
+      } else {
+        // Outra tela já avançou, ou pausaram/encerraram: confere o relógio.
+        proximaTentativaAvancoEm = Date.now() + 3000;
+        carregarDadosParcial(['torneios']);
+      }
+    } catch (erro) {
+      // Sem internet ou erro do banco: tenta de novo cada vez mais devagar.
+      console.error('Erro ao avançar o nível:', erro);
+      proximaTentativaAvancoEm = Date.now() + ESPERAS_AVANCO[Math.min(falhasAvanco, ESPERAS_AVANCO.length - 1)];
+      falhasAvanco++;
+    } finally {
+      avancoEmAndamento = false;
+    }
+  }
+
+  // ---- Ações do diretor: Iniciar/Pausar, Intervalo, Editar ----
+
+  // Quando o banco não mudou o relógio.
+  const MOTIVOS_RELOGIO = {
+    mudou: 'O relógio foi alterado em outro aparelho. A tela foi atualizada: confira e tente de novo.',
+    ja_avancado: 'O relógio foi alterado em outro aparelho. A tela foi atualizada: confira e tente de novo.',
+    encerrado: 'Este torneio já foi encerrado.',
+    sem_niveis: 'Este torneio não tem Estrutura de Blinds com níveis.',
+    em_intervalo: 'O torneio já está em intervalo.',
+    nivel_sem_duracao: 'O próximo nível não tem duração. Corrija a Estrutura de Blinds.',
+    pausado: 'O relógio está pausado.'
+  };
+
+  function podeMexerNoRelogio() {
+    return adminLiberado
+      && !!torneioAtual
+      && torneioAtual.status !== 'encerrado'
+      && !relogioAcaoEmAndamento
+      && obterNiveisTorneioAtual().length > 0;
+  }
+
+  // Grava uma mudança do relógio pelo banco. torneio: o estado que a tela
+  // mostrava quando o diretor tocou no botão (o banco recusa se mudou).
+  // semFuncao(torneio): caminho antigo enquanto o sql/027 não foi rodado.
+  // Devolve true se o relógio mudou.
+  async function executarAcaoRelogio(torneio, nomeFuncao, parametros, semFuncao, mensagemErro) {
+
+    if (relogioAcaoEmAndamento) return false;
+
+    relogioAcaoEmAndamento = true;
+    atualizarRelogioTorneio();
+
+    let resultado = null;
+    let falha = null;
+
+    try {
+      const inicio = Date.now();
+      let { data, error } = await client.rpc(nomeFuncao, {
+        p_torneio_id: torneio.id,
+        p_iniciado_em_esperado: torneio.relogio_iniciado_em,
+        ...parametros
+      });
+      const fim = Date.now();
+
+      if (funcaoAusente(error) && semFuncao) ({ data, error } = await semFuncao(torneio));
+
+      if (error) throw error;
+
+      if (data?.agora) ajustarDiferencaServidor(data.agora, inicio, fim);
+
+      resultado = data;
+    } catch (erro) {
+      falha = erro;
+    } finally {
+      relogioAcaoEmAndamento = false;
+    }
+
+    if (resultado && (resultado.ok || resultado.avancou)) {
+      avancoBloqueadoPara = null;
+      aplicarEstadoTorneio(resultado.torneio);
+      return true;
+    }
+
+    atualizarRelogioTorneio();
+
+    if (falha) {
+      console.error(falha);
+      await mostrarAlerta(mensagemErroGravar(falha, mensagemErro));
+    } else {
+      await mostrarAlerta(MOTIVOS_RELOGIO[resultado?.motivo] || 'O relógio não foi alterado. Tente de novo.');
+    }
+
+    await carregarDados();
+    return false;
+  }
+
+  // Banco sem o sql/027: grava direto, só se ninguém mexeu no relógio antes
+  // (relogio_iniciado_em igual), com a hora do servidor medida pela tela.
+  async function gravarRelogioSemFuncao(torneio, novosDados) {
+
+    let consulta = client.from('torneios').update(novosDados).eq('id', torneio.id);
+
+    consulta = torneio.relogio_iniciado_em
+      ? consulta.eq('relogio_iniciado_em', torneio.relogio_iniciado_em)
+      : consulta.is('relogio_iniciado_em', null);
+
+    const { data, error } = await consulta.select();
+
+    if (error) return { data: null, error };
+
+    return {
+      data: data && data.length ? { ok: true, torneio: data[0] } : { ok: false, motivo: 'mudou' },
+      error: null
+    };
+  }
 
   async function alternarRelogio() {
 
-    if (!adminLiberado || !torneioAtual) return;
+    if (!podeMexerNoRelogio()) return;
 
-    if (torneioAtual.status === 'encerrado') return;
-
-    if (relogioAcaoEmAndamento) return;
-
-    const niveis = obterNiveisTorneioAtual();
-
-    if (niveis.length === 0) return;
-
-    relogioAcaoEmAndamento = true;
+    const torneio = torneioAtual;
 
     // Primeira vez que o relógio é iniciado: pedir confirmação.
-    const primeiroInicio = !torneioAtual.relogio_rodando
-      && !torneioAtual.relogio_iniciado_em
-      && !(Number(torneioAtual.tempo_decorrido_segundos) > 0)
-      && !(Number(torneioAtual.relogio_nivel_atual) > 0)
-      && !torneioAtual.relogio_em_intervalo;
+    const primeiroInicio = !torneio.relogio_rodando
+      && !torneio.relogio_iniciado_em
+      && !(Number(torneio.tempo_decorrido_segundos) > 0)
+      && !(Number(torneio.relogio_nivel_atual) > 0)
+      && !torneio.relogio_em_intervalo;
 
-    if (primeiroInicio && !await mostrarConfirm(`Iniciar o torneio "${torneioAtual.nome}"? O relógio começa a contar o nível 1.`)) {
-      relogioAcaoEmAndamento = false;
-      return;
+    if (primeiroInicio) {
+      relogioAcaoEmAndamento = true;
+      let confirmou = false;
+      try {
+        confirmou = await mostrarConfirm(`Iniciar o torneio "${torneio.nome}"? O relógio começa a contar o nível 1.`);
+      } finally {
+        relogioAcaoEmAndamento = false;
+      }
+      if (!confirmou) return;
     }
 
-    let novosDados;
-
-    if (torneioAtual.relogio_rodando) {
-
-      novosDados = {
-        relogio_rodando: false,
-        relogio_segundos_restantes: calcularSegundosRestantesClock(),
-        relogio_iniciado_em: null,
-        tempo_decorrido_segundos: calcularNovoTempoDecorridoAcumulado()
-      };
-
-    } else {
-
-      novosDados = {
-        relogio_rodando: true,
-        relogio_segundos_restantes: calcularSegundosRestantesClock(),
-        relogio_iniciado_em: new Date().toISOString(),
-        tempo_decorrido_segundos: calcularNovoTempoDecorridoAcumulado()
-      };
-    }
-
-    // Atualização otimista: reflete na tela imediatamente, sem esperar o carregarDados()
-    torneioAtual = { ...torneioAtual, ...novosDados };
-    atualizarRelogioTorneio();
-
-    const { error } = await client
-      .from('torneios')
-      .update(novosDados)
-      .eq('id', torneioAtual.id);
-
-    relogioAcaoEmAndamento = false;
-
-    if (error) {
-      await mostrarAlerta('Erro ao atualizar o relógio');
-      console.error(error);
-      await carregarDados();
-      return;
-    }
-
-    await carregarDados();
+    await executarAcaoRelogio(torneio, 'alternar_relogio_torneio', {}, t => {
+      const agora = agoraServidorMs();
+      const restante = tsSegundosRestantes(t, obterNiveisTorneioAtual(), agora) ?? 0;
+      return gravarRelogioSemFuncao(t, t.relogio_rodando
+        ? { relogio_rodando: false, relogio_segundos_restantes: restante, relogio_iniciado_em: null, tempo_decorrido_segundos: tsTempoDecorrido(t, agora) }
+        : { relogio_rodando: true, relogio_segundos_restantes: restante, relogio_iniciado_em: new Date(agora).toISOString() });
+    }, 'Erro ao atualizar o relógio. Tente de novo.');
   }
 
-  async function executarAvancoNivelClock() {
+  function iniciarIntervaloManual() {
 
-    if (!torneioAtual) return;
-
-    if (relogioAcaoEmAndamento) return;
-
-    relogioAcaoEmAndamento = true;
-    avancoNivelEmAndamento = true;
-
-    const niveis = obterNiveisTorneioAtual();
-    const indiceAtual = torneioAtual.relogio_nivel_atual || 0;
-    const nivelAtual = niveis[indiceAtual];
-    const emIntervalo = !!torneioAtual.relogio_em_intervalo;
-
-    let novosDados;
-
-    if (emIntervalo && !torneioAtual.relogio_intervalo_avanca_nivel) {
-
-      // intervalo manual termina (ou é encerrado) -> retoma o nível de onde parou
-      novosDados = {
-        relogio_em_intervalo: false,
-        relogio_intervalo_avanca_nivel: false,
-        relogio_segundos_restantes: torneioAtual.relogio_segundos_pre_intervalo ?? ((nivelAtual?.duracao || 0) * 60),
-        relogio_segundos_pre_intervalo: null,
-        relogio_iniciado_em: new Date().toISOString(),
-        relogio_rodando: true,
-        tempo_decorrido_segundos: calcularNovoTempoDecorridoAcumulado()
-      };
-
-    } else if (emIntervalo) {
-
-      // intervalo estruturado (entre níveis) termina -> avança de nível
-      const proximoIndice = Math.min(indiceAtual + 1, niveis.length - 1);
-      const proximoNivel = niveis[proximoIndice];
-
-      novosDados = {
-        relogio_nivel_atual: proximoIndice,
-        relogio_em_intervalo: false,
-        relogio_intervalo_avanca_nivel: false,
-        relogio_segundos_pre_intervalo: null,
-        relogio_segundos_restantes: (proximoNivel?.duracao || 0) * 60,
-        relogio_iniciado_em: new Date().toISOString(),
-        relogio_rodando: true,
-        tempo_decorrido_segundos: calcularNovoTempoDecorridoAcumulado()
-      };
-
-    } else if (nivelAtual && Number(nivelAtual.pausa) > 0) {
-
-      // nível termina e tem pausa configurada -> entra em intervalo estruturado
-      novosDados = {
-        relogio_em_intervalo: true,
-        relogio_intervalo_avanca_nivel: true,
-        relogio_segundos_restantes: Number(nivelAtual.pausa) * 60,
-        relogio_iniciado_em: new Date().toISOString(),
-        relogio_rodando: true,
-        tempo_decorrido_segundos: calcularNovoTempoDecorridoAcumulado()
-      };
-
-    } else {
-
-      // nível termina sem pausa -> avança direto
-      const proximoIndice = Math.min(indiceAtual + 1, niveis.length - 1);
-      const proximoNivel = niveis[proximoIndice];
-
-      novosDados = {
-        relogio_nivel_atual: proximoIndice,
-        relogio_em_intervalo: false,
-        relogio_segundos_restantes: (proximoNivel?.duracao || 0) * 60,
-        relogio_iniciado_em: new Date().toISOString(),
-        relogio_rodando: true,
-        tempo_decorrido_segundos: calcularNovoTempoDecorridoAcumulado()
-      };
-    }
-
-    const iniciadoEmEsperado = torneioAtual.relogio_iniciado_em;
-
-    // Atualização otimista: reflete na tela imediatamente, sem esperar o carregarDados()
-    torneioAtual = { ...torneioAtual, ...novosDados };
-    atualizarRelogioTorneio();
-
-    let query = client.from('torneios').update(novosDados).eq('id', torneioAtual.id);
-
-    query = iniciadoEmEsperado
-      ? query.eq('relogio_iniciado_em', iniciadoEmEsperado)
-      : query.is('relogio_iniciado_em', null);
-
-    const { data, error } = await query.select();
-
-    avancoNivelEmAndamento = false;
-    relogioAcaoEmAndamento = false;
-
-    if (error) {
-      console.error(error);
-      await carregarDados();
-      return;
-    }
-
-    if (!data || data.length === 0) {
-      // Outra tela (Diretor ou Detalhes) já processou este avanço primeiro.
-      // Não fazemos nada além de ressincronizar com o estado real do banco.
-      console.log('Avanço já processado por outra tela; ressincronizando.');
-      await carregarDados();
-      return;
-    }
-
-    await carregarDados();
-  }
-
-  async function iniciarIntervaloManual() {
-
-    if (!adminLiberado || !torneioAtual) return;
-
-    if (torneioAtual.status === 'encerrado') return;
-
-    if (torneioAtual.relogio_em_intervalo) return;
-
-    if (relogioAcaoEmAndamento) return;
+    if (!podeMexerNoRelogio() || torneioAtual.relogio_em_intervalo) return;
 
     // Pergunta a duração na hora; vem preenchido com o último intervalo usado.
     const input = document.getElementById('inputIntervaloMinutos');
@@ -1942,65 +1952,39 @@
 
   async function confirmarIntervaloManual() {
 
-    if (!adminLiberado || !torneioAtual) return;
+    if (!podeMexerNoRelogio() || torneioAtual.relogio_em_intervalo) return;
 
-    if (torneioAtual.status === 'encerrado' || torneioAtual.relogio_em_intervalo) return;
+    const minutos = Number(document.getElementById('inputIntervaloMinutos').value);
 
-    const minutos = parseInt(document.getElementById('inputIntervaloMinutos').value, 10);
-
-    if (!minutos || minutos < 1) {
-      await mostrarAlerta('Informe a duração do intervalo em minutos');
+    if (!Number.isInteger(minutos) || minutos < 1 || minutos > 240) {
+      await mostrarAlerta('Informe a duração do intervalo: de 1 a 240 minutos.');
       return;
     }
 
     fecharModalIntervalo();
 
-    if (relogioAcaoEmAndamento) return;
-
-    relogioAcaoEmAndamento = true;
-
-    const restanteAtual = calcularSegundosRestantesClock();
-
-    const novosDados = {
-      relogio_em_intervalo: true,
-      relogio_intervalo_avanca_nivel: false,
-      relogio_segundos_pre_intervalo: restanteAtual,
-      relogio_segundos_restantes: minutos * 60,
-      relogio_iniciado_em: new Date().toISOString(),
-      relogio_rodando: true,
-      tempo_decorrido_segundos: calcularNovoTempoDecorridoAcumulado(),
-      intervalo_manual_minutos: minutos
-    };
-
-    torneioAtual = { ...torneioAtual, ...novosDados };
-    atualizarRelogioTorneio();
-
-    const { error } = await client
-      .from('torneios')
-      .update(novosDados)
-      .eq('id', torneioAtual.id);
-
-    relogioAcaoEmAndamento = false;
-
-    if (error) {
-      await mostrarAlerta('Erro ao iniciar intervalo');
-      console.error(error);
-      await carregarDados();
-      return;
-    }
-
-    await carregarDados();
+    await executarAcaoRelogio(torneioAtual, 'iniciar_intervalo_torneio', { p_minutos: minutos }, t => {
+      const agora = agoraServidorMs();
+      return gravarRelogioSemFuncao(t, {
+        relogio_em_intervalo: true,
+        relogio_intervalo_avanca_nivel: false,
+        relogio_segundos_pre_intervalo: tsSegundosRestantes(t, obterNiveisTorneioAtual(), agora) ?? 0,
+        relogio_segundos_restantes: minutos * 60,
+        relogio_iniciado_em: new Date(agora).toISOString(),
+        relogio_rodando: true,
+        tempo_decorrido_segundos: tsTempoDecorrido(t, agora),
+        intervalo_manual_minutos: minutos
+      });
+    }, 'Erro ao iniciar o intervalo. Tente de novo.');
   }
 
+  // Encerrar o intervalo antes da hora (p_forcar): o nível começa agora.
   async function encerrarIntervaloManual() {
 
-    if (!adminLiberado || !torneioAtual) return;
+    if (!podeMexerNoRelogio() || !torneioAtual.relogio_em_intervalo) return;
 
-    if (torneioAtual.status === 'encerrado') return;
-
-    if (!torneioAtual.relogio_em_intervalo) return;
-
-    await executarAvancoNivelClock();
+    await executarAcaoRelogio(torneioAtual, 'avancar_nivel_torneio', { p_forcar: true }, null,
+      'Erro ao encerrar o intervalo. Tente de novo.');
   }
 
   function alternarIntervalo() {
@@ -2012,11 +1996,12 @@
     }
   }
 
+  // Estado do relógio quando o Editar foi aberto (o banco recusa se mudou).
+  let torneioEditandoRelogio = null;
+
   async function abrirModalEditarRelogio() {
 
-    if (!adminLiberado || !torneioAtual) return;
-
-    if (torneioAtual.status === 'encerrado') return;
+    if (!adminLiberado || !torneioAtual || torneioAtual.status === 'encerrado' || relogioAcaoEmAndamento) return;
 
     const niveis = obterNiveisTorneioAtual();
 
@@ -2027,167 +2012,69 @@
 
     const select = document.getElementById('selectEditarRelogioNivel');
 
-    select.innerHTML = niveis.map((n, i) =>
-      `<option value="${i}">${i + 1}: ${n.sb}/${n.bb} ante ${n.ante || 0} - ${n.duracao} min</option>`
-    ).join('');
+    select.replaceChildren(...niveis.map((n, i) =>
+      new Option(`${i + 1}: ${n.sb}/${n.bb} ante ${n.ante || 0} - ${n.duracao} min`, String(i))
+    ));
 
-    const indiceAtual = Math.min(torneioAtual.relogio_nivel_atual || 0, niveis.length - 1);
+    select.value = String(tsIndiceNivel(torneioAtual, niveis));
 
-    select.value = indiceAtual;
+    document.getElementById('inputEditarRelogioMinutos').value = Math.round(segundosRestantesRelogio() / 60);
 
-    const restanteMinutos = Math.round(calcularSegundosRestantesClock() / 60);
-
-    document.getElementById('inputEditarRelogioMinutos').value = restanteMinutos;
+    torneioEditandoRelogio = torneioAtual;
 
     document.getElementById('modalEditarRelogio').classList.add('aberto');
   }
 
   function fecharModalEditarRelogio() {
 
+    torneioEditandoRelogio = null;
+
     document.getElementById('modalEditarRelogio').classList.remove('aberto');
   }
 
   async function confirmarEditarRelogio() {
 
-    if (!adminLiberado || !torneioAtual) return;
+    const torneio = torneioEditandoRelogio;
 
-    const indiceEscolhido = Number(document.getElementById('selectEditarRelogioNivel').value);
-    const minutos = parseFloat(document.getElementById('inputEditarRelogioMinutos').value);
+    if (!adminLiberado || !torneio || relogioAcaoEmAndamento) return;
 
-    if (isNaN(minutos) || minutos < 0) {
-      await mostrarAlerta('Informe um valor de minutos válido');
+    const indice = Number(document.getElementById('selectEditarRelogioNivel').value);
+    const texto = document.getElementById('inputEditarRelogioMinutos').value.trim().replace(',', '.');
+    const minutos = Number(texto);
+
+    if (texto === '' || !Number.isFinite(minutos) || minutos < 0 || minutos > 1440) {
+      await mostrarAlerta('Informe os minutos restantes no nível: de 0 a 1440.');
       return;
     }
 
+    const segundos = Math.round(minutos * 60);
     const btn = document.getElementById('btnSalvarEditarRelogio');
-    btn.classList.add('disabled');
 
-    const { error } = await client
-      .from('torneios')
-      .update({
-        relogio_nivel_atual: indiceEscolhido,
-        relogio_em_intervalo: false,
-        relogio_segundos_restantes: Math.round(minutos * 60),
-        relogio_iniciado_em: torneioAtual.relogio_rodando ? new Date().toISOString() : null,
-        tempo_decorrido_segundos: calcularNovoTempoDecorridoAcumulado()
-      })
-      .eq('id', torneioAtual.id);
+    travarBotao(btn, true);
 
-    btn.classList.remove('disabled');
-
-    if (error) {
-      await mostrarAlerta('Erro ao salvar o relógio');
-      console.error(error);
-      return;
+    try {
+      await executarAcaoRelogio(torneio, 'editar_relogio_torneio', { p_nivel: indice, p_segundos: segundos }, t => {
+        const agora = agoraServidorMs();
+        return gravarRelogioSemFuncao(t, {
+          relogio_nivel_atual: indice,
+          relogio_em_intervalo: false,
+          relogio_intervalo_avanca_nivel: false,
+          relogio_segundos_pre_intervalo: null,
+          relogio_segundos_restantes: segundos,
+          relogio_iniciado_em: t.relogio_rodando ? new Date(agora).toISOString() : null,
+          tempo_decorrido_segundos: tsTempoDecorrido(t, agora)
+        });
+      }, 'Erro ao salvar o relógio. Tente de novo.');
+    } finally {
+      travarBotao(btn, false);
     }
 
     fecharModalEditarRelogio();
-
-    await carregarDados();
-  }
-
-  let adminLiberado = false;
-
-
-
-
-
-
-  function escapeHtml(valor) {
-    return String(valor ?? '').replace(/[&<>"']/g, (c) => ({
-      '&': '&amp;',
-      '<': '&lt;',
-      '>': '&gt;',
-      '"': '&quot;',
-      "'": '&#39;'
-    }[c]));
-  }
-
-
-  function calcularResultado(movs) {
-
-    let entrada = 0;
-    let entradaParaSaldo = 0;
-    let saida = 0;
-    let qtdEntradas = 0;
-    let temPagamento = false;
-
-    movs.forEach(mov => {
-
-      if (mov.tipo === 'Entrada' || mov.tipo === 'Registro' || mov.tipo === 'Rebuy' || mov.tipo === 'Add-on') {
-        entrada += Number(mov.valor);
-        qtdEntradas++;
-
-        if (!mov.pago) {
-          entradaParaSaldo += Number(mov.valor);
-        }
-      }
-
-      if (mov.tipo === 'Saída') {
-        saida += Number(mov.valor);
-      }
-
-      if (mov.tipo === 'Pagamento') {
-        entradaParaSaldo -= Number(mov.valor);
-        temPagamento = true;
-      }
-    });
-
-    return { entrada, entradaParaSaldo, saida, qtdEntradas, temPagamento, resultado: saida - entradaParaSaldo };
-  }
-
-  let _resolveAlerta = null;
-  let _resolveConfirm = null;
-
-  function mostrarAlerta(mensagem) {
-
-    return new Promise(resolve => {
-
-      document.getElementById('alertaMensagem').textContent = mensagem;
-      document.getElementById('modalAlerta').classList.add('aberto');
-
-      _resolveAlerta = resolve;
-    });
-  }
-
-  function confirmarAlerta() {
-
-    document.getElementById('modalAlerta').classList.remove('aberto');
-
-    if (_resolveAlerta) {
-      const resolver = _resolveAlerta;
-      _resolveAlerta = null;
-      resolver();
-    }
-  }
-
-  function mostrarConfirm(mensagem) {
-
-    return new Promise(resolve => {
-
-      document.getElementById('confirmMensagem').textContent = mensagem;
-      document.getElementById('modalConfirm').classList.add('aberto');
-
-      _resolveConfirm = resolve;
-    });
-  }
-
-  function responderConfirm(valor) {
-
-    document.getElementById('modalConfirm').classList.remove('aberto');
-
-    if (_resolveConfirm) {
-      const resolver = _resolveConfirm;
-      _resolveConfirm = null;
-      resolver(valor);
-    }
   }
 
   client.auth.onAuthStateChange((event, session) => {
 
     adminLiberado = !!session;
-
-    console.log('Estado de autenticação ADM:', event, adminLiberado);
 
     if (!adminLiberado) {
       window.location.href = `login.html?redirect=${encodeURIComponent(window.location.href)}`;
@@ -2209,26 +2096,52 @@
     return true;
   }
 
-  function recarregarComDebounce() {
-    carregarDados();
+  // ---- "Ao vivo" ----
+  // Só as linhas do torneio atual: movimentações de outros torneios e do cash
+  // não recarregam o Diretor. Ao trocar de torneio, o canal é refeito.
+  // Reconexão, recarga ao voltar para a aba e garantia: js/comum.js.
+
+  let realtimeTorneio = null;
+  let chaveAssinaturaRealtime = null;
+
+  function assinarRealtimeTorneio(id) {
+
+    const chave = id === null || id === undefined ? 'nenhum' : String(id);
+
+    if (chave === chaveAssinaturaRealtime) return realtimeTorneio;
+
+    chaveAssinaturaRealtime = chave;
+
+    if (realtimeTorneio) realtimeTorneio.parar();
+
+    // configuracoes: troca do torneio atual. jogadores e estruturas: listas da tela.
+    const tabelas = ['configuracoes', 'jogadores', 'estruturas_blinds', 'premiacao_estruturas'];
+
+    if (chave !== 'nenhum') {
+      tabelas.push(
+        { tabela: 'torneios', filtro: `id=eq.${chave}` },
+        { tabela: 'movimentacoes', filtro: `torneio_id=eq.${chave}` },
+        { tabela: 'torneio_valores', filtro: `torneio_id=eq.${chave}` },
+        { tabela: 'torneio_resultados', filtro: `torneio_id=eq.${chave}` }
+      );
+    }
+
+    realtimeTorneio = iniciarRealtimeRobusto({
+      nome: 'torneio-realtime',
+      tabelas,
+      aoMudar: mudadas => mudadas ? carregarDadosParcial(mudadas) : carregarDados()
+    });
+
+    return realtimeTorneio;
   }
 
-  // Realtime com reconexão automática, recarga ao voltar para a aba e
-  // conferência a cada 30 s (ver js/comum.js).
-  const realtimeTorneio = iniciarRealtimeRobusto({
-    nome: 'torneio-realtime',
-    tabelas: ['movimentacoes', 'jogadores', 'configuracoes', 'torneios', 'torneio_valores', 'estruturas_blinds', 'premiacao_estruturas', 'torneio_resultados'],
-    aoMudar: tabelas => tabelas ? carregarDadosParcial(tabelas) : carregarDados()
-  });
-
   // Recarga parcial (economia de tráfego): num aviso do Realtime só são
-  // buscadas de novo as tabelas que quase nunca mudam (jogadores, valores,
-  // estruturas) se foram elas que mudaram. Qualquer outro pedido de carga
+  // buscadas de novo as tabelas que mudaram. Qualquer outro pedido de carga
   // (depois de salvar algo nesta tela, ao conectar, ao voltar à aba) é
   // completo.
   let cargaCompletaPedida = true;
   let tabelasMudadasRealtime = null;
-  let idTorneioCarregado; // torneio cujas movimentações estão na tela
+  let idTorneioCarregado; // torneio cujos dados estão na tela
 
   // Uma carga por vez; se pedirem outra durante a carga, roda de novo no fim
   // (a tela nunca fica com dados mais velhos que o último pedido).
@@ -2244,9 +2157,15 @@
     return executarSerial('dados-torneio', carregarDadosAgora).then(agendarRecargaHistoricoJogador);
   }
 
-  async function carregarDadosAgora() {
+  // Erro numa consulta interrompe a carga: a tela mantém os dados que tinha
+  // (antes uma falha passageira mostrava "Nenhum torneio" e sumia com o
+  // relógio) e executarSerial mostra "Erro ao atualizar" no canto.
+  function dadosOuErro({ data, error }) {
+    if (error) throw error;
+    return data;
+  }
 
-    console.log('Carregando dados do Supabase');
+  async function carregarDadosAgora() {
 
     const tabelasDestaCarga = tabelasMudadasRealtime;
     const completa = cargaCompletaPedida || !tabelasDestaCarga;
@@ -2254,120 +2173,85 @@
     cargaCompletaPedida = false;
     tabelasMudadasRealtime = null;
 
-    if (mudou('jogadores')) {
-      const { data: jogadoresDB } = await client
-        .from('jogadores')
-        .select('id,nome,apelido,cpf,telefone,ativo');
+    try {
+
+      // Busca tudo antes de trocar a tela (sem misturar dados de duas cargas).
+      // Jogadores: só nome e apelido (a busca por CPF/telefone é feita no
+      // banco), sem o limite de 1000 linhas.
+      const jogadoresDB = mudou('jogadores')
+        ? (await buscarTodas(() => client
+          .from('jogadores')
+          .select('id,nome,apelido,ativo')
+          .order('id', { ascending: true })))
+          .sort((a, b) => a.nome.localeCompare(b.nome))
+        : jogadores;
+
+      const configuracaoDB = dadosOuErro(await client
+        .from('configuracoes')
+        .select('torneio_atual_id,tipos_registro_ativos,padrao_torneio')
+        .eq('id', 1)
+        .maybeSingle());
+
+      const torneioAtualId = configuracaoDB?.torneio_atual_id || null;
+      const trocouTorneio = String(torneioAtualId) !== String(idTorneioCarregado);
+
+      // O relógio muda a tabela torneios várias vezes por nível: isso não
+      // precisa baixar as movimentações nem os valores de novo.
+      const torneioDB = torneioAtualId
+        ? dadosOuErro(await client.from('torneios').select('*').eq('id', torneioAtualId).maybeSingle())
+        : null;
+
+      const valoresDB = !torneioAtualId
+        ? []
+        : (mudou('torneio_valores') || trocouTorneio)
+          ? dadosOuErro(await client
+            .from('torneio_valores')
+            .select('*')
+            .eq('torneio_id', torneioAtualId)
+            .order('ordem', { ascending: true }))
+          : valoresTorneio;
+
+      const premiacaoDB = mudou('premiacao_estruturas')
+        ? dadosOuErro(await client.from('premiacao_estruturas').select('*').order('id', { ascending: true }))
+        : estruturasPremiacao;
+
+      const blindsDB = mudou('estruturas_blinds')
+        ? dadosOuErro(await client.from('estruturas_blinds').select('*').order('id', { ascending: true }))
+        : estruturasBlinds;
+
+      const movimentacoesDB = !torneioAtualId
+        ? []
+        : (mudou('movimentacoes') || trocouTorneio)
+          ? await buscarTodas(() => client
+            .from('movimentacoes')
+            .select(COLUNAS_MOV)
+            .eq('torneio_id', torneioAtualId)
+            .order('id', { ascending: true }))
+          : movimentacoesTorneio;
 
       jogadores = jogadoresDB || [];
-      jogadores.sort((a, b) => a.nome.localeCompare(b.nome));
-    }
-
-    const { data: configuracaoDB } = await client
-      .from('configuracoes')
-      .select('*')
-      .eq('id', 1)
-      .single();
-
-    tiposRegistroAtivos = configuracaoDB?.tipos_registro_ativos || TIPOS_REGISTRO_FIXOS.map(t => t.chave);
-    tiposRegistroAtivos = [...new Set([...TIPOS_REGISTRO_OBRIGATORIOS, ...tiposRegistroAtivos])];
-    padraoTorneio = configuracaoDB?.padrao_torneio || {};
-
-    // Só as movimentações em aberto (sessão não finalizada). O Supabase
-    // devolve no máximo 1000 linhas por consulta; buscando a tabela inteira
-    // sem ordem vinham só as mais antigas (já finalizadas) e a lista de
-    // "Movimentações em Aberto" ficava vazia.
-    // Economia de tráfego: o Diretor buscava todos os torneios e todos os
-    // valores de todos os torneios a cada mudança só para achar o atual.
-    // Agora busca só o torneio atual; e as movimentações só quando elas
-    // mudaram ou o torneio atual trocou (o relógio muda a tabela torneios
-    // várias vezes por nível, e isso não precisa baixar as movimentações).
-    const torneioAtualId = configuracaoDB?.torneio_atual_id || null;
-    const trocouTorneio = String(torneioAtualId) !== String(idTorneioCarregado);
-    const recarregarMovs = mudou('movimentacoes') || trocouTorneio;
-
-    if (recarregarMovs) {
-      const movimentacoesTodasDB = await buscarTodas(() => client
-        .from('movimentacoes')
-        .select(COLUNAS_MOV)
-        .is('sessao_finalizada_em', null)
-        .order('id', { ascending: false }));
-
-      movimentacoes = movimentacoesTodasDB || [];
-    }
-
-    if (torneioAtualId) {
-      const { data: torneioDB } = await client
-        .from('torneios')
-        .select('*')
-        .eq('id', torneioAtualId)
-        .maybeSingle();
-
-      todosTorneios = torneioDB ? [torneioDB] : [];
-    } else {
-      todosTorneios = [];
-    }
-
-    if (mudou('torneio_valores') || trocouTorneio) {
-      const { data: todosValoresDB } = torneioAtualId
-        ? await client
-          .from('torneio_valores')
-          .select('*')
-          .eq('torneio_id', torneioAtualId)
-          .order('ordem', { ascending: true })
-        : { data: [] };
-
-      todosValoresTorneios = todosValoresDB || [];
-    }
-
-    const { data: estruturasDB } = !mudou('premiacao_estruturas') ? { data: estruturasPremiacao } : await client
-      .from('premiacao_estruturas')
-      .select('*')
-      .order('id', { ascending: true });
-
-    estruturasPremiacao = estruturasDB || [];
-
-    const { data: estruturasBlindsDB } = !mudou('estruturas_blinds') ? { data: estruturasBlinds } : await client
-      .from('estruturas_blinds')
-      .select('*')
-      .order('id', { ascending: true });
-
-    estruturasBlinds = estruturasBlindsDB || [];
-
-    if (!torneioAtualId) {
-
-      idTorneioCarregado = null;
-      torneioAtual = null;
-      valoresTorneio = [];
-      movimentacoesTorneio = [];
-      resultadosTorneio = [];
-      ajustesPremiacaoTorneio = [];
-
-      atualizarTela();
-      return;
-    }
-
-    const torneioDB = todosTorneios.find(t => t.id === torneioAtualId) || null;
-
-    torneioAtual = torneioDB;
-
-    valoresTorneio = todosValoresTorneios.filter(v => v.torneio_id === torneioAtualId);
-
-    if (recarregarMovs) {
-      const movimentacoesDB = await buscarTodas(() => client
-        .from('movimentacoes')
-        .select(COLUNAS_MOV)
-        .eq('torneio_id', torneioAtualId)
-        .order('id', { ascending: true }));
-
+      tiposRegistroAtivos = [...new Set([
+        ...TIPOS_REGISTRO_OBRIGATORIOS,
+        ...(configuracaoDB?.tipos_registro_ativos || TIPOS_REGISTRO_FIXOS.map(t => t.chave))
+      ])];
+      padraoTorneio = configuracaoDB?.padrao_torneio || {};
+      estruturasPremiacao = premiacaoDB || [];
+      estruturasBlinds = blindsDB || [];
+      torneioAtual = torneioDB || null;
+      valoresTorneio = valoresDB || [];
       movimentacoesTorneio = movimentacoesDB || [];
       idTorneioCarregado = torneioAtualId;
+
+      if (mudou('torneio_resultados') || trocouTorneio) await carregarResultadosTorneio();
+      await carregarAjustesPremiacao();
+
+      assinarRealtimeTorneio(torneioAtualId);
+
+    } catch (erro) {
+      // Pedido não atendido: a próxima carga busca tudo de novo.
+      cargaCompletaPedida = true;
+      throw erro;
     }
-
-    await carregarResultadosTorneio();
-    await carregarAjustesPremiacao();
-
-    console.log('Torneio atual:', torneioAtual?.nome);
 
     atualizarTela();
   }
@@ -2377,7 +2261,6 @@
     if (document.getElementById('modalSelecionarJogador').classList.contains('aberto')) {
       filtrarJogadoresModal();
     }
-
 
     atualizarModalAjustarPremiacaoSeAberto();
 
@@ -2389,8 +2272,7 @@
 
   function atualizarTela() {
 
-    console.log('Atualizando tela do torneio');
-
+    atualizarEstatisticasTorneio();
     atualizarRelogioTorneio();
 
     const semTorneio = document.getElementById('semTorneio');
@@ -2672,32 +2554,18 @@
       arredondamento_premiacao: arredondamento
     };
 
-    let { error: erroEstrutura } = await client
+    const { error: erroEstrutura } = await client
       .from('torneios')
       .update({ ...dadosEstrutura, limite_rebuy: limiteRebuy, limite_addon: limiteAddon })
       .eq('id', torneioAtual.id);
 
-    // Banco ainda sem as colunas de limite: salva o resto e avisa.
-    let avisoLimites = false;
-
-    if (erroEstrutura && erroColunaNova(erroEstrutura)) {
-      ({ error: erroEstrutura } = await client.from('torneios').update(dadosEstrutura).eq('id', torneioAtual.id));
-      avisoLimites = limiteRebuy !== null || limiteAddon !== null;
-    }
-
     btn.classList.remove('disabled');
-
-    if (!erroEstrutura && avisoLimites) {
-      await mostrarAlerta('Configuração salva, mas os limites não. ' + AVISO_SQL_005);
-    }
 
     if (erroEstrutura) {
       await mostrarAlerta('Erro ao salvar estrutura de premiação');
       console.error(erroEstrutura);
       return;
     }
-
-    console.log('Configuração do torneio salva:', torneioAtual.id);
 
     fecharModalConfigTorneioAtual();
 
@@ -2758,7 +2626,7 @@
   function variantesRegistro() {
 
     return valoresTorneio
-      .filter(v => ['Buy-in', 'Free', 'Buy-in Free', 'Duplo', 'Triplo'].includes(v.tipo))
+      .filter(v => VALORES_REGISTRO.includes(v.tipo))
       .map(v => {
         if (v.tipo === 'Buy-in' || v.tipo === 'Free' || v.tipo === 'Buy-in Free') return { ...v };
         return { ...v, tipo: `Buy-in ${v.tipo}` };
@@ -2768,7 +2636,7 @@
   function variantesRebuy() {
 
     return valoresTorneio
-      .filter(v => ['Rebuy', 'Duplo', 'Triplo'].includes(v.tipo))
+      .filter(v => VALORES_REBUY.includes(v.tipo))
       .map(v => ({ ...v, tipo: v.tipo === 'Rebuy' ? 'Rebuy' : `Rebuy ${v.tipo}` }));
   }
 
@@ -2838,34 +2706,41 @@
       return;
     }
 
-    const nomesJogadores = Array.from(new Set(
-      movimentacoesTorneio.filter(m => m.tipo !== 'Pagamento').map(m => m.jogador)
-    )).sort();
+    // Uma passada só pelas movimentações, agrupando por jogador.
+    const movsPorJogador = new Map();
 
-    if (nomesJogadores.length === 0) {
+    movimentacoesTorneio.forEach(m => {
+      if (m.tipo === 'Pagamento') return;
+      if (!movsPorJogador.has(m.jogador)) movsPorJogador.set(m.jogador, []);
+      movsPorJogador.get(m.jogador).push(m);
+    });
+
+    if (movsPorJogador.size === 0) {
       tabela.innerHTML = '<tr><td colspan="5" style="color:var(--apagado);">Nenhum jogador registrado ainda.</td></tr>';
       return;
     }
 
     // Eliminados vão para o fim, do melhor para o pior colocado.
-    const posicaoDe = nome => Number(resultadosTorneio.find(r => r.jogador === nome)?.posicao) || 0;
+    const posicoes = new Map(resultadosTorneio.map(r => [r.jogador, Number(r.posicao) || 0]));
+    const posicaoDe = nome => posicoes.get(nome) || 0;
     const eliminado = nome => posicaoDe(nome) > 1;
 
-    nomesJogadores.sort((a, b) => (eliminado(a) - eliminado(b)) || (posicaoDe(a) - posicaoDe(b)) || a.localeCompare(b));
+    const nomesJogadores = Array.from(movsPorJogador.keys())
+      .sort((a, b) => (eliminado(a) - eliminado(b)) || (posicaoDe(a) - posicaoDe(b)) || a.localeCompare(b));
 
-    nomesJogadores.forEach(nome => {
+    tabela.innerHTML = nomesJogadores.map(nome => {
 
-      const movsJogador = movimentacoesTorneio.filter(m => m.jogador === nome);
+      const movsJogador = movsPorJogador.get(nome);
       const posicao = posicaoDe(nome);
 
       const registro = movsJogador.find(m => m.tipo === 'Registro' || (m.tipo === 'Entrada' && NOMES_BUYIN.includes(m.tipo_registro)));
       const qtdRebuys = movsJogador.filter(m => m.tipo === 'Rebuy' || (m.tipo === 'Entrada' && m !== registro && m.tipo_registro !== 'Add-on')).length;
       const temAddon = movsJogador.some(m => m.tipo === 'Add-on' || m.tipo_registro === 'Add-on');
-      const totalPago = movsJogador
-        .filter(m => m.tipo !== 'Pagamento' && m.tipo !== 'Saída')
-        .reduce((soma, m) => soma + Number(m.valor), 0);
+      const totalPagoCentavos = movsJogador
+        .filter(m => m.tipo !== 'Saída')
+        .reduce((soma, m) => soma + paraCentavos(m.valor), 0);
 
-      tabela.innerHTML += `
+      return `
         <tr class="${posicao > 1 ? 'dir-linha-eliminado' : ''}">
           <td>
             <button type="button" class="dir-jogador-nome" data-nome="${escapeHtml(nome)}" title="Opções do jogador">
@@ -2876,16 +2751,11 @@
           <td>${registro ? escapeHtml(registro.tipo_registro) : '-'}</td>
           <td>${qtdRebuys}</td>
           <td>${temAddon ? '✓' : '-'}</td>
-          <td>${formatarMoeda(totalPago)}</td>
+          <td>${formatarMoeda(deCentavos(totalPagoCentavos))}</td>
         </tr>
       `;
-    });
+    }).join('');
   }
-
-
-
-
-
 
   function abrirModalSelecionarJogador(valorTipo) {
 
@@ -2932,11 +2802,13 @@
     setTimeout(() => document.getElementById('novoJogadorNomeDiretor').focus(), 50);
   }
 
+  let cadastrandoJogador = false;
+
   async function cadastrarERegistrarJogador() {
 
     const btn = document.getElementById('btnCadastrarRegistrar');
 
-    if (!adminLiberado || pagamentoTipoSelecionado !== 'REGISTRO' || btn.classList.contains('disabled')) return;
+    if (!adminLiberado || pagamentoTipoSelecionado !== 'REGISTRO' || cadastrandoJogador) return;
 
     const nome = document.getElementById('novoJogadorNomeDiretor').value.trim().replace(/\s+/g, ' ');
     const telefone = document.getElementById('novoJogadorTelefoneDiretor').value.trim();
@@ -2954,30 +2826,40 @@
         return;
       }
       if (!await mostrarConfirm(`Já existe um jogador chamado ${existente.nome}. Registrar esse jogador?`)) return;
-      selecionarJogadorModal(existente.nome);
+      selecionarJogadorModal(existente);
       return;
     }
 
-    btn.classList.add('disabled');
+    cadastrandoJogador = true;
+    travarBotao(btn, true);
 
-    const { data, error } = await client
-      .from('jogadores')
-      .insert([{ nome, telefone, cpf: '' }])
-      .select('*')
-      .single();
+    let resposta;
+    try {
+      resposta = await client
+        .from('jogadores')
+        .insert([{ nome, telefone, cpf: '' }])
+        .select('id,nome,apelido,ativo')
+        .single();
+    } catch (erro) {
+      resposta = { error: erro };
+    } finally {
+      cadastrandoJogador = false;
+      travarBotao(btn, false);
+    }
 
-    btn.classList.remove('disabled');
-
-    if (error) {
-      console.error(error);
-      await mostrarAlerta('Erro ao cadastrar jogador. Tente de novo.');
+    if (resposta.error) {
+      console.error(resposta.error);
+      await mostrarAlerta(resposta.error.code === '23505'
+        ? 'Já existe um jogador com esse nome (cadastrado em outro aparelho). Volte e pesquise pelo nome.'
+        : mensagemErroGravar(resposta.error, 'Erro ao cadastrar jogador. Tente de novo.'));
+      if (resposta.error.code === '23505') carregarDados();
       return;
     }
 
-    jogadores.push(data);
+    jogadores.push(resposta.data);
     jogadores.sort((a, b) => a.nome.localeCompare(b.nome));
 
-    selecionarJogadorModal(data.nome);
+    selecionarJogadorModal(resposta.data);
   }
 
   document.getElementById('novoJogadorNomeDiretor').addEventListener('keydown', e => {
@@ -2989,6 +2871,43 @@
     const pesquisa = document.getElementById('pesquisaJogadorModal').value;
 
     renderizarListaJogadoresModal(pesquisa);
+  }
+
+  // ---- Busca por CPF / telefone (no banco, sql/025) ----
+  // A tela não baixa CPF nem telefone: com 3 dígitos ou mais o banco devolve
+  // só o código de quem combina.
+
+  const cacheBuscaDigitos = new Map(); // dígitos → Set de ids
+  let esperaBuscaDigitos = null;
+  let buscaDigitosIndisponivel = false;
+
+  function idsPorDigitos(termo) {
+
+    const digitos = String(termo || '').replace(/\D/g, '');
+
+    if (digitos.length < 3 || buscaDigitosIndisponivel) return null;
+    if (cacheBuscaDigitos.has(digitos)) return cacheBuscaDigitos.get(digitos);
+
+    clearTimeout(esperaBuscaDigitos);
+    esperaBuscaDigitos = setTimeout(async () => {
+      const { data, error } = await client.rpc('buscar_jogadores_por_digitos', { p_digitos: digitos });
+      if (error) {
+        console.error(error);
+        if (funcaoAusente(error)) buscaDigitosIndisponivel = true;
+        return; // falha de rede: a próxima letra tenta de novo
+      }
+      cacheBuscaDigitos.set(digitos, new Set((data || []).map(r => String(r.id))));
+      if (document.getElementById('modalSelecionarJogador').classList.contains('aberto')) filtrarJogadoresModal();
+    }, 300);
+
+    return null;
+  }
+
+  // Inscritos no torneio atual (fizeram buy-in), pelo código do jogador.
+  function idsInscritosTorneio() {
+    return new Set(movimentacoesTorneio
+      .filter(m => NOMES_BUYIN.includes(m.tipo_registro))
+      .map(m => String(m.jogador_id)));
   }
 
   let sugestoesModal = [];
@@ -3004,41 +2923,32 @@
 
     const ehRegistro = pagamentoTipoSelecionado === 'REGISTRO';
 
-    const restringirARegistrados = pagamentoTipoSelecionado
-      && !ehRegistro
-      && (pagamentoTipoSelecionado === 'REBUY'
-        || pagamentoTipoSelecionado.tipo === 'Add-on'
-        || NOMES_REBUY.includes(pagamentoTipoSelecionado.tipo));
-
-    const nomesRegistrados = restringirARegistrados
-      ? new Set(movimentacoesTorneio.filter(m => NOMES_BUYIN.includes(m.tipo_registro)).map(m => m.jogador))
-      : null;
-
-    // Jogador pelo nome (lançamentos antigos podem ter nome sem cadastro).
-    const porNome = nome => jogadores.find(j => j.nome === nome) || { nome };
+    // Rebuy e Add-on: só quem já se inscreveu neste torneio.
+    const inscritos = ehRegistro ? null : idsInscritosTorneio();
 
     let candidatos;
 
     if (!termo) {
 
-      if (ehRegistro) {
-        candidatos = []; // limpo até digitar
-      } else if (restringirARegistrados) {
-        candidatos = Array.from(nomesRegistrados).sort().map(porNome);
-      } else {
-        const abertas = movimentacoes.filter(mov => !mov.pago && !mov.sessao_finalizada_em);
-        candidatos = Array.from(new Set(abertas.map(mov => mov.jogador))).sort().map(porNome);
-      }
+      candidatos = ehRegistro
+        ? [] // limpo até digitar
+        : movimentacoesTorneio
+          .filter(m => NOMES_BUYIN.includes(m.tipo_registro))
+          .map(m => jogadores.find(j => String(j.id) === String(m.jogador_id)) || { id: m.jogador_id, nome: m.jogador })
+          .filter((j, i, todos) => todos.findIndex(x => String(x.id) === String(j.id)) === i)
+          .sort((a, b) => a.nome.localeCompare(b.nome));
 
     } else {
 
+      const ids = idsPorDigitos(termo);
+
       candidatos = jogadores
         .filter(j => j.ativo !== false)
-        .filter(j => jogadorCombinaBusca(j, termo))
+        .filter(j => jogadorCombinaBusca(j, termo) || (!!ids && ids.has(String(j.id))))
         .sort((a, b) => compararBuscaJogador(a, b, termo));
 
-      if (restringirARegistrados) {
-        candidatos = candidatos.filter(j => nomesRegistrados.has(j.nome));
+      if (inscritos) {
+        candidatos = candidatos.filter(j => inscritos.has(String(j.id)));
       }
     }
 
@@ -3058,9 +2968,7 @@
       html = `<div class="cg-busca-vazio">${
         termo
           ? 'Nenhum jogador encontrado.'
-          : restringirARegistrados
-            ? 'Nenhum jogador registrado neste torneio ainda.'
-            : 'Nenhum jogador em aberto no momento. Pesquise para encontrar um jogador.'
+          : 'Nenhum jogador registrado neste torneio ainda.'
       }</div>`;
     }
 
@@ -3082,14 +2990,13 @@
 
   document.getElementById('listaJogadoresModal').addEventListener('click', e => {
     const item = e.target.closest('.cg-busca-item');
-    if (item) selecionarJogadorModal(sugestoesModal[Number(item.dataset.indice)].nome);
+    if (item) selecionarJogadorModal(sugestoesModal[Number(item.dataset.indice)]);
   });
 
-  function selecionarJogadorModal(nomeJogador) {
+  // jogador: { id, nome } (da lista da busca ou recém-cadastrado).
+  function selecionarJogadorModal(jogador) {
 
-    const jogador = jogadores.find(j => j.nome === nomeJogador);
-
-    if (!jogador || !pagamentoTipoSelecionado) return;
+    if (!jogador || !jogador.id || !pagamentoTipoSelecionado) return;
 
     const alvo = pagamentoTipoSelecionado;
 
@@ -3112,11 +3019,9 @@
 
   async function processarRegistro(jogador) {
 
-    const jaRegistrado = movimentacoesTorneio.some(m =>
-      m.jogador === jogador.nome && NOMES_BUYIN.includes(m.tipo_registro)
-    );
-
-    if (jaRegistrado) {
+    // Conferência rápida na tela; o banco confere de novo ao gravar
+    // (outro aparelho pode ter inscrito o jogador agora).
+    if (idsInscritosTorneio().has(String(jogador.id))) {
       await mostrarAlerta(`${jogador.nome} já está registrado neste torneio.`);
       return;
     }
@@ -3136,11 +3041,7 @@
     abrirModalEscolherBuyIn(jogador, registros);
   }
 
-  let registroJogadorPendente = null;
-
   function abrirModalEscolherBuyIn(jogador, registros) {
-
-    registroJogadorPendente = jogador;
 
     document.getElementById('escolherBuyInResumo').textContent = `Jogador: ${jogador.nome}`;
 
@@ -3167,8 +3068,6 @@
 
   function fecharModalEscolherBuyIn() {
 
-    registroJogadorPendente = null;
-
     document.getElementById('modalEscolherBuyIn').classList.remove('aberto');
   }
 
@@ -3192,7 +3091,7 @@
         const escolhido = sugestoesModal[indiceSugestaoModal];
 
         if (escolhido) {
-          selecionarJogadorModal(escolhido.nome);
+          selecionarJogadorModal(escolhido);
         } else if (pagamentoTipoSelecionado === 'REGISTRO' && this.value.trim()) {
           mostrarCadastroJogadorModal();
         }
@@ -3645,13 +3544,14 @@
 
       div.className = 'linha-nivel-blind';
 
+      // Só números entram no HTML (o JSON da estrutura vem do banco).
       div.innerHTML = `
         <span class="nivel-numero">${index + 1}</span>
-        <input type="number" class="nivel-sb" value="${nivel.sb}" min="0">
-        <input type="number" class="nivel-bb" value="${nivel.bb}" min="0">
-        <input type="number" class="nivel-ante" value="${nivel.ante}" min="0">
-        <input type="number" class="nivel-duracao" value="${nivel.duracao}" min="0">
-        <input type="number" class="nivel-pausa" value="${nivel.pausa}" min="0">
+        <input type="number" class="nivel-sb" value="${valorCampoNivel(nivel.sb)}" min="0" inputmode="numeric">
+        <input type="number" class="nivel-bb" value="${valorCampoNivel(nivel.bb)}" min="0" inputmode="numeric">
+        <input type="number" class="nivel-ante" value="${valorCampoNivel(nivel.ante)}" min="0" inputmode="numeric">
+        <input type="number" class="nivel-duracao" value="${valorCampoNivel(nivel.duracao)}" min="1" max="600" inputmode="decimal">
+        <input type="number" class="nivel-pausa" value="${valorCampoNivel(nivel.pausa)}" min="0" max="600" inputmode="decimal">
       `;
 
       const btnAdicionar = document.createElement('button');
@@ -3676,17 +3576,64 @@
     });
   }
 
+  // Valor do campo: número, ou vazio (texto inválido ou campo em branco).
+  function valorCampoNivel(valor) {
+    if (valor === '' || valor === null || valor === undefined) return '';
+    const numero = Number(valor);
+    return Number.isFinite(numero) ? numero : '';
+  }
+
+  // Campo em branco: Ante e Pausa valem 0; SB, BB e Duração ficam inválidos
+  // (NaN) para a conferência ao salvar (antes viravam 0 sem avisar e um nível
+  // de 0 minutos fazia o relógio avançar sem parar).
   function lerNiveisBlindDoDOM() {
 
     const linhas = Array.from(document.querySelectorAll('#niveisBlindEditor .linha-nivel-blind'));
 
+    const ler = (linha, classe, seVazio) => {
+      const campo = linha.querySelector(classe);
+      const texto = campo.value.trim();
+      if (campo.validity?.badInput) return NaN;
+      if (texto === '') return seVazio;
+      const numero = Number(texto);
+      return Number.isFinite(numero) ? numero : NaN;
+    };
+
     return linhas.map(linha => ({
-      sb: parseFloat(linha.querySelector('.nivel-sb').value) || 0,
-      bb: parseFloat(linha.querySelector('.nivel-bb').value) || 0,
-      ante: parseFloat(linha.querySelector('.nivel-ante').value) || 0,
-      duracao: parseFloat(linha.querySelector('.nivel-duracao').value) || 0,
-      pausa: parseFloat(linha.querySelector('.nivel-pausa').value) || 0
+      sb: ler(linha, '.nivel-sb', NaN),
+      bb: ler(linha, '.nivel-bb', NaN),
+      ante: ler(linha, '.nivel-ante', 0),
+      duracao: ler(linha, '.nivel-duracao', NaN),
+      pausa: ler(linha, '.nivel-pausa', 0)
     }));
+  }
+
+  // Mesma regra do banco (salvar_estrutura_blinds, sql/027). Devolve a
+  // mensagem do primeiro problema, ou null.
+  function validarNiveisBlind(niveis) {
+
+    for (let i = 0; i < niveis.length; i++) {
+
+      const n = niveis[i];
+
+      if (['sb', 'bb', 'ante', 'duracao', 'pausa'].some(c => !Number.isFinite(n[c]) || n[c] < 0)) {
+        return `Nível ${i + 1}: preencha SB, BB e Duração com números, sem sinal negativo.`;
+      }
+
+      if (n.duracao < 1 || n.duracao > 600) {
+        return `Nível ${i + 1}: a duração precisa ser de 1 a 600 minutos.`;
+      }
+
+      if (n.pausa > 600) {
+        return `Nível ${i + 1}: a pausa pode ter no máximo 600 minutos.`;
+      }
+
+      if (n.bb < n.sb) {
+        return `Nível ${i + 1}: o big blind não pode ser menor que o small blind.`;
+      }
+    }
+
+    return null;
   }
 
   function adicionarNivelBlind() {
@@ -3731,7 +3678,11 @@
     renderizarNiveisBlindEditor();
   }
 
+  let salvandoEstruturaBlinds = false;
+
   async function confirmarEstruturaBlinds() {
+
+    if (!adminLiberado || salvandoEstruturaBlinds) return;
 
     const nome = document.getElementById('novaEstruturaBlindsNome').value.trim();
 
@@ -3747,59 +3698,46 @@
       return;
     }
 
-    const btn = document.getElementById('btnCriarEstruturaBlinds');
-    btn.classList.add('disabled');
+    const problema = validarNiveisBlind(niveisBlindAtual);
 
-    const { error } = estruturaBlindsEditandoId
-      ? await client.from('estruturas_blinds').update({ nome, niveis: niveisBlindAtual }).eq('id', estruturaBlindsEditandoId)
-      : await client.from('estruturas_blinds').insert([{ nome, niveis: niveisBlindAtual }]);
-
-    btn.classList.remove('disabled');
-
-    if (error) {
-      await mostrarAlerta('Erro ao salvar estrutura de blinds');
-      console.error(error);
+    if (problema) {
+      await mostrarAlerta(problema);
       return;
     }
 
-    console.log('Estrutura de blinds salva:', nome);
+    const btn = document.getElementById('btnCriarEstruturaBlinds');
+    const idEditando = estruturaBlindsEditandoId;
 
-    if (
-      estruturaBlindsEditandoId &&
-      torneioAtual &&
-      torneioAtual.estrutura_blinds_id === estruturaBlindsEditandoId &&
-      torneioAtual.status !== 'encerrado' &&
-      !torneioAtual.relogio_em_intervalo
-    ) {
+    salvandoEstruturaBlinds = true;
+    travarBotao(btn, true);
 
-      const indiceAtual = Math.min(torneioAtual.relogio_nivel_atual || 0, niveisBlindAtual.length - 1);
-      const nivelAtual = niveisBlindAtual[indiceAtual];
+    // Pelo banco (sql/027): confere os níveis e, se a estrutura está em uso,
+    // ajusta o nível que está rodando só se a duração dele mudou.
+    let error;
+    try {
+      ({ error } = await client.rpc('salvar_estrutura_blinds', {
+        p_id: idEditando,
+        p_nome: nome,
+        p_niveis: niveisBlindAtual
+      }));
 
-      if (nivelAtual) {
-
-        const dadosClock = {
-          relogio_segundos_restantes: (nivelAtual.duracao || 0) * 60
-        };
-
-        if (torneioAtual.relogio_rodando) {
-          dadosClock.relogio_iniciado_em = new Date().toISOString();
-        }
-
-        // Não aguardamos essa gravação: ela roda em segundo plano pra não atrasar
-        // o fechamento do modal. O Realtime (tabela torneios) e o próximo
-        // carregarDados() pegam essa mudança logo em seguida de qualquer forma.
-        client
-          .from('torneios')
-          .update(dadosClock)
-          .eq('id', torneioAtual.id)
-          .then(({ error: erroSincronizarClock }) => {
-            if (erroSincronizarClock) {
-              console.error(erroSincronizarClock);
-            } else {
-              console.log('Tempo do nível atual atualizado pra nova duração:', dadosClock.relogio_segundos_restantes, 'segundos');
-            }
-          });
+      if (funcaoAusente(error)) {
+        // Banco sem o sql/027: grava só a estrutura (o relógio não é mexido).
+        ({ error } = idEditando
+          ? await client.from('estruturas_blinds').update({ nome, niveis: niveisBlindAtual }).eq('id', idEditando)
+          : await client.from('estruturas_blinds').insert([{ nome, niveis: niveisBlindAtual }]));
       }
+    } catch (erro) {
+      error = erro;
+    } finally {
+      salvandoEstruturaBlinds = false;
+      travarBotao(btn, false);
+    }
+
+    if (error) {
+      console.error(error);
+      await mostrarAlerta(mensagemErroGravar(error, 'Erro ao salvar estrutura de blinds. Tente de novo.'));
+      return;
     }
 
     await carregarDados();
@@ -3821,6 +3759,12 @@
 
     if (!adminLiberado) return;
 
+    // O banco também recusa (sql/027) para qualquer torneio aberto.
+    if (torneioAtual && torneioAtual.status !== 'encerrado' && torneioAtual.estrutura_blinds_id === id) {
+      await mostrarAlerta(MENSAGENS_ERRO_BANCO.ESTRUTURA_EM_USO);
+      return;
+    }
+
     if (!await mostrarConfirm('Excluir esta estrutura de blinds?')) return;
 
     const { error } = await client
@@ -3829,12 +3773,10 @@
       .eq('id', id);
 
     if (error) {
-      await mostrarAlerta('Erro ao excluir. Ela pode estar em uso por algum torneio.');
       console.error(error);
+      await mostrarAlerta(mensagemErroGravar(error, 'Erro ao excluir a estrutura. Tente de novo.'));
       return;
     }
-
-    console.log('Estrutura de blinds excluída:', id);
 
     await carregarDados();
 
@@ -3998,11 +3940,16 @@
     renderizarListaEstruturas();
   }
 
+  // Lançamento aberto no modal Confirmar Pagamento: { jogador, valorTipo, chave }.
+  // A chave fica a mesma enquanto o modal estiver aberto: tocar de novo
+  // depois de uma queda de rede não grava duas vezes.
   let pagamentoPendente = null;
+  let gravandoPagamento = false;
 
   // Limite de Rebuy / Add-on por jogador do torneio atual (vazio = sem limite).
-  // Devolve a mensagem de bloqueio, ou null se pode registrar.
-  function limiteAtingido(nomeJogador, tipo) {
+  // Devolve a mensagem de bloqueio, ou null se pode registrar. O banco confere
+  // de novo ao gravar (sql/027).
+  function limiteAtingido(jogador, tipo) {
 
     const ehRebuy = NOMES_REBUY.includes(tipo);
     const ehAddon = tipo === 'Add-on';
@@ -4014,7 +3961,8 @@
     if (limite === null || limite === undefined) return null;
 
     const feitos = movimentacoesTorneio.filter(m =>
-      m.jogador === nomeJogador && (ehRebuy ? NOMES_REBUY.includes(m.tipo_registro) : m.tipo_registro === 'Add-on')
+      String(m.jogador_id) === String(jogador.id)
+      && (ehRebuy ? NOMES_REBUY.includes(m.tipo_registro) : m.tipo_registro === 'Add-on')
     ).length;
 
     if (feitos < Number(limite)) return null;
@@ -4023,163 +3971,151 @@
 
     return Number(limite) === 0
       ? `Este torneio não permite ${nome}.`
-      : `${nomeJogador} já fez ${feitos} ${nome}(s). O limite deste torneio é ${limite} por jogador.`;
+      : `${jogador.nome} já fez ${feitos} ${nome}(s). O limite deste torneio é ${limite} por jogador.`;
+  }
+
+  function bountyDoTorneio() {
+    const bounty = valoresTorneio.find(v => v.tipo === 'Bounty (K.O.)');
+    return bounty ? Number(bounty.valor_total) || 0 : 0;
   }
 
   function abrirModalPagamento(jogador, valorTipo) {
 
     if (!adminLiberado || !torneioAtual) return;
 
-    const limite = limiteAtingido(jogador.nome, valorTipo.tipo);
+    if (torneioAtual.status === 'encerrado') {
+      mostrarAlerta(MENSAGENS_ERRO_BANCO.TORNEIO_ENCERRADO);
+      return;
+    }
+
+    const limite = limiteAtingido(jogador, valorTipo.tipo);
 
     if (limite) {
       mostrarAlerta(limite);
       return;
     }
 
-    pagamentoPendente = { jogador, valorTipo };
+    pagamentoPendente = { jogador, valorTipo, chave: gerarChaveOperacao() };
 
     let resumo = `${jogador.nome} — ${valorTipo.tipo} de ${formatarMoeda(Number(valorTipo.valor_total))}`;
 
-    if (NOMES_BUYIN.includes(valorTipo.tipo) || NOMES_REBUY.includes(valorTipo.tipo)) {
-
-      const bounty = valoresTorneio.find(v => v.tipo === 'Bounty (K.O.)');
-
-      if (bounty && Number(bounty.valor_total) > 0) {
-        resumo += ` (${formatarMoeda(Number(bounty.valor_total))} vai pro bounty)`;
-      }
+    if ((NOMES_BUYIN.includes(valorTipo.tipo) || NOMES_REBUY.includes(valorTipo.tipo)) && bountyDoTorneio() > 0) {
+      resumo += ` (${formatarMoeda(bountyDoTorneio())} vai pro bounty)`;
     }
 
     document.getElementById('modalPagamentoResumo').textContent = resumo;
+
+    travarBotao(document.getElementById('btnConfirmarPagamento'), false);
 
     document.getElementById('modalPagamento').classList.add('aberto');
   }
 
   function fecharModalPagamento() {
 
+    if (gravandoPagamento) return; // espera a resposta do banco
+
     pagamentoPendente = null;
 
     document.getElementById('modalPagamento').classList.remove('aberto');
   }
 
-  async function registrarEntradaPendente() {
+  // Grava a entrada pelo banco (sql/027): ele confere torneio encerrado,
+  // inscrição repetida e limites, e calcula o valor pela configuração do
+  // torneio. Devolve o erro, ou null.
+  async function gravarEntradaTorneio({ jogador, valorTipo, chave }) {
 
-    if (!pagamentoPendente) return false;
+    const { error } = await client.rpc('registrar_entrada_torneio', {
+      p_torneio_id: torneioAtual.id,
+      p_jogador_id: jogador.id,
+      p_tipo: valorTipo.tipo,
+      p_chave: chave
+    });
 
-    const { jogador, valorTipo } = pagamentoPendente;
+    if (!funcaoAusente(error)) return error;
 
-    let valorPrize = valorTipo.valor_prize;
-
-    if (NOMES_BUYIN.includes(valorTipo.tipo) || NOMES_REBUY.includes(valorTipo.tipo)) {
-
-      const bounty = valoresTorneio.find(v => v.tipo === 'Bounty (K.O.)');
-
-      if (bounty) {
-        valorPrize = Math.max(valorPrize - Number(bounty.valor_total), 0);
-      }
-    }
-
-    let tipoMovimento = 'Entrada';
-
-    if (NOMES_BUYIN.includes(valorTipo.tipo)) {
-      tipoMovimento = 'Registro';
-    } else if (NOMES_REBUY.includes(valorTipo.tipo)) {
-      tipoMovimento = 'Rebuy';
-    } else if (valorTipo.tipo === 'Add-on') {
-      tipoMovimento = 'Add-on';
-    }
-
-    const { error: erroMov } = await client
-      .from('movimentacoes')
-      .insert([
-        {
-          jogador: jogador.nome,
-          tipo: tipoMovimento,
-          valor: valorTipo.valor_total,
-          modalidade: 'Torneio',
-          tipo_registro: valorTipo.tipo,
-          torneio_id: torneioAtual.id,
-          valor_prize: valorPrize,
-          valor_rake: valorTipo.valor_rake,
-          pago: false,
-          data: new Date().toISOString()
-        }
-      ]);
-
-    if (erroMov) {
-      await mostrarAlerta('Erro ao registrar pagamento');
-      console.error(erroMov);
-      return false;
-    }
-
-    return true;
+    return gravarEntradaSemFuncao({ jogador, valorTipo, chave });
   }
+
+  // Banco sem o sql/027: grava direto, com a chave da operação (chave
+  // repetida = a tentativa anterior já gravou). Prêmio em centavos.
+  async function gravarEntradaSemFuncao({ jogador, valorTipo, chave }) {
+
+    const ehBuyin = NOMES_BUYIN.includes(valorTipo.tipo);
+    const ehRebuy = NOMES_REBUY.includes(valorTipo.tipo);
+    const totalCentavos = paraCentavos(valorTipo.valor_total);
+    const rakeCentavos = paraCentavos(valorTipo.valor_rake);
+    const bountyCentavos = ehBuyin || ehRebuy ? paraCentavos(bountyDoTorneio()) : 0;
+
+    const { error } = await client.from('movimentacoes').insert([{
+      jogador_id: jogador.id,
+      jogador: jogador.nome,
+      tipo: ehBuyin ? 'Registro' : ehRebuy ? 'Rebuy' : 'Add-on',
+      valor: deCentavos(totalCentavos),
+      modalidade: 'Torneio',
+      tipo_registro: valorTipo.tipo,
+      torneio_id: torneioAtual.id,
+      valor_prize: deCentavos(Math.max(totalCentavos - rakeCentavos - bountyCentavos, 0)),
+      valor_rake: deCentavos(rakeCentavos),
+      pago: false,
+      data: new Date(agoraServidorMs()).toISOString(),
+      chave_operacao: chave
+    }]);
+
+    if (error?.code === '23505' && /chave_operacao/.test(error.message || '')) return null;
+
+    return error;
+  }
+
+  // Recusas definitivas do banco: não adianta tentar de novo no mesmo modal.
+  const RECUSAS_ENTRADA = ['TORNEIO_ENCERRADO', 'TORNEIO_NAO_ENCONTRADO', 'JA_INSCRITO', 'NAO_INSCRITO',
+    'LIMITE_REBUY', 'LIMITE_ADDON', 'TIPO_ENTRADA_INVALIDO', 'JOGADOR_NAO_ENCONTRADO'];
 
   async function confirmarPagamento() {
 
-    if (!pagamentoPendente) return;
+    // Trava em variável: Enter/Espaço com o botão focado disparam o clique
+    // mesmo com a aparência de desabilitado.
+    if (!pagamentoPendente || gravandoPagamento) return;
 
-    const { jogador, valorTipo } = pagamentoPendente;
-
+    const contexto = pagamentoPendente;
     const btn = document.getElementById('btnConfirmarPagamento');
 
-    btn.classList.add('disabled');
+    gravandoPagamento = true;
+    travarBotao(btn, true);
 
-    const sucesso = await registrarEntradaPendente();
+    let error;
+    try {
+      error = await gravarEntradaTorneio(contexto);
+    } catch (erro) {
+      error = erro;
+    } finally {
+      gravandoPagamento = false;
+      travarBotao(btn, false);
+    }
 
-    btn.classList.remove('disabled');
-
-    if (!sucesso) return;
-
-    console.log('Pagamento registrado:', jogador.nome, valorTipo.tipo);
+    if (error) {
+      console.error(error);
+      const definitiva = RECUSAS_ENTRADA.some(c => String(error.message || '').startsWith(c));
+      if (definitiva) fecharModalPagamento();
+      await mostrarAlerta(mensagemErroGravar(error, 'Erro ao registrar pagamento. Tente de novo.'));
+      await carregarDados();
+      return;
+    }
 
     fecharModalPagamento();
 
-    carregarDados();
+    await carregarDados();
 
     // Depois do add-on, abre o Em Aberto do jogador (js/historico-jogador.js)
     // para já receber e fazer o fechamento.
-    if (valorTipo.tipo === 'Add-on') {
-      abrirHistoricoJogador(jogador.nome, { aoMudar: () => carregarDados() });
+    if (contexto.valorTipo.tipo === 'Add-on') {
+      abrirHistoricoJogador(contexto.jogador.nome, { aoMudar: () => carregarDados() });
     }
   }
 
-  document.addEventListener('keydown', function(e) {
-
-    if (e.key !== 'Escape') return;
-
-    if (document.getElementById('modalConfirm').classList.contains('aberto')) {
-      responderConfirm(false);
-      return;
-    }
-
-    if (document.getElementById('modalAlerta').classList.contains('aberto')) {
-      confirmarAlerta();
-      return;
-    }
-
-    fecharMenu();
-    fecharModalEstruturas();
-    fecharModalTiposPagamento();
-    fecharModalEstruturasPremiacao();
-    fecharModalEstruturasBlinds();
-    fecharModalEstruturaBlindsForm();
-    fecharModalEditarRelogio();
-    fecharModalConfigTorneioAtual();
-    document.getElementById('modalEditarPremiacaoTorneio').classList.remove('aberto');
-    document.getElementById('modalEditarValoresTorneio').classList.remove('aberto');
-    document.getElementById('modalEditarBlindsTorneio').classList.remove('aberto');
-    document.getElementById('modalLimitesTorneio').classList.remove('aberto');
-    fecharModalIntervalo();
-    fecharModalAjusteValorPremio();
-    fecharModalAjustarPremiacao();
-    fecharModalSelecionarJogador();
-    fecharModalPagamento();
-  });
+  // ESC: tratado só pelo js/menu.js (fecha o modal de cima pelo botão
+  // Cancelar/Voltar/OK dele).
 
   function liberarAcoes() {
-
-    console.log('Liberando ações ADM');
 
     document.getElementById('btnDesfazerTorneio').classList.remove('disabled');
     document.getElementById('btnClassificacaoTorneio').classList.remove('disabled');
@@ -4194,7 +4130,7 @@
     atualizarBotoesPagamento();
   }
 
-  async function tratarHashInicial() {
+  function tratarHashInicial() {
 
     const hash = window.location.hash.replace('#', '');
 
@@ -4202,10 +4138,7 @@
 
     history.replaceState(null, '', window.location.pathname);
 
-    const { data } = await client.auth.getSession();
-    adminLiberado = !!data.session;
-
-    if (hash === 'config') {
+    if (hash === 'config' && adminLiberado) {
       abrirModalEstruturas();
     }
   }
@@ -4218,15 +4151,25 @@
 
     if (!autenticado) return;
 
-    // O Realtime faz uma carga completa ao conectar. A primeira carga da tela
-    // usa essa (espera a conexão até 3 s) em vez de buscar tudo duas vezes.
-    // Sem conexão a tempo, carrega sozinha como antes.
+    sincronizarHoraServidor();
+
+    // O "ao vivo" já assina as linhas do torneio atual e faz uma carga
+    // completa ao conectar. A primeira carga da tela usa essa (espera a
+    // conexão até 3 s) em vez de buscar tudo duas vezes.
+    const { data: configuracao, error } = await client
+      .from('configuracoes')
+      .select('torneio_atual_id')
+      .eq('id', 1)
+      .maybeSingle();
+
+    if (error) console.error('Erro ao ler o torneio atual:', error);
+
     const conectou = await Promise.race([
-      realtimeTorneio.primeiraCarga,
+      assinarRealtimeTorneio(configuracao?.torneio_atual_id ?? null).primeiraCarga,
       new Promise(resolve => setTimeout(() => resolve(false), 3000))
     ]);
     if (!conectou) await carregarDados();
-    await tratarHashInicial();
+    tratarHashInicial();
 
     iniciarTickerRelogio();
     inicializarIconesEstaticos();
