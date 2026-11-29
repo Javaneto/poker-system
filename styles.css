@@ -2214,7 +2214,7 @@ body.mnu-gaveta .mini-relogio {
   flex-wrap: wrap;
 }
 
-.hj-resultado-topo span { color: var(--apagado); font-size: 15px; }
+.hj-resultado-topo span { color: var(--texto-2); font-size: 15px; font-weight: 600; }
 
 .hj-resultado-topo strong { font-size: 22px; font-weight: 800; white-space: nowrap; }
 
