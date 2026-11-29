@@ -2,7 +2,12 @@
  * Funções compartilhadas entre as páginas (cash game, diretor, jogadores).
  *
  * Usa as variáveis/funções globais que cada página já define:
- *   client, escapeHtml, mostrarAlerta, mostrarConfirm
+ *   client (js/supabase.js), escapeHtml, mostrarAlerta, mostrarConfirm
+ *
+ * Dinheiro: some sempre em centavos inteiros (paraCentavos / deCentavos).
+ * Somar valores em reais direto no JavaScript acumula erro (0,1 + 0,2 =
+ * 0,30000000000000004) e arredondar com Math.round(x * 100) / 100 erra
+ * meio centavo (1,005 vira 1,00).
  */
 
 // ---------------------------------------------------------------------------
@@ -31,6 +36,54 @@ async function buscarTodas(montarConsulta, tamanhoPagina = 1000) {
   }
 
   return todas;
+}
+
+// Igual a buscarTodas, mas pagina pelo id ("depois do último id visto") em
+// vez de pular N linhas. Assim uma linha gravada durante a busca não faz a
+// página seguinte repetir ou pular registros. A consulta NÃO deve ter .order.
+async function buscarTodasPorId(montarConsulta, { decrescente = false, tamanhoPagina = 1000 } = {}) {
+
+  const todas = [];
+  let ultimoId = null;
+
+  while (true) {
+
+    let consulta = montarConsulta();
+    if (ultimoId !== null) consulta = decrescente ? consulta.lt('id', ultimoId) : consulta.gt('id', ultimoId);
+
+    const { data, error } = await consulta.order('id', { ascending: !decrescente }).limit(tamanhoPagina);
+
+    if (error) throw error;
+
+    const pagina = data || [];
+    todas.push(...pagina);
+
+    if (pagina.length < tamanhoPagina) break;
+
+    ultimoId = pagina[pagina.length - 1].id;
+  }
+
+  return todas;
+}
+
+// Gera uma chave única para uma operação (lançamento, fechamento). Enviada
+// junto com a gravação: repetir o mesmo pedido depois de uma queda de rede
+// não grava de novo (sql/023).
+function gerarChaveOperacao() {
+  if (window.crypto && typeof crypto.randomUUID === 'function') return crypto.randomUUID();
+  const b = crypto.getRandomValues(new Uint8Array(16));
+  b[6] = (b[6] & 0x0f) | 0x40;
+  b[8] = (b[8] & 0x3f) | 0x80;
+  const h = Array.from(b, x => x.toString(16).padStart(2, '0')).join('');
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
+}
+
+// Falha de rede (sem resposta do servidor): o pedido pode ou não ter sido
+// gravado. Erros do banco trazem um código; os de rede não.
+function erroDeRede(error) {
+  if (!error) return false;
+  if (error.code) return false;
+  return /fetch|network|rede|timeout|load failed/i.test(String(error.message || error.details || ''));
 }
 
 // Colunas de movimentacoes que as telas usam (economia de tráfego).
@@ -65,6 +118,8 @@ function executarSerial(chave, funcao) {
         estado.pendente = false;
         try {
           await funcao();
+          // Carga deu certo: tira o "Erro ao atualizar" de uma falha anterior.
+          if (document.getElementById('indicadorAoVivo')?.dataset.estado === 'erro') atualizarIndicadorAoVivo('ok');
         } catch (erro) {
           console.error('Erro ao carregar dados:', erro);
           atualizarIndicadorAoVivo('erro');
@@ -87,17 +142,25 @@ function executarSerial(chave, funcao) {
 //   recarrega uma vez só quando a aba voltar (economia de tráfego);
 // - garantia (aviso do Realtime perdido): recarga a cada 5 min, só com a aba
 //   visível. Antes era a cada 30 s e gastava a maior parte do plano gratuito;
-// - mostra um indicador "Ao vivo" / "Reconectando..." no canto da tela.
+// - mostra um indicador "Ao vivo" / "Reconectando..." no canto da tela;
+// - reconexão com espera crescente (3, 6, 12, 30, 60 s): com Wi-Fi instável
+//   não fica recarregando tudo a cada 3 s.
 
-// Devolve { primeiraCarga }: promessa resolvida quando a carga completa da
-// primeira conexão termina. A página pode esperar por ela em vez de fazer a
-// sua própria carga inicial (senão busca tudo duas vezes ao abrir).
+// Devolve { primeiraCarga, parar }: primeiraCarga é resolvida quando a carga
+// completa da primeira conexão termina. A página pode esperar por ela em vez
+// de fazer a sua própria carga inicial (senão busca tudo duas vezes ao abrir);
+// veja iniciarRealtimeComCarga. parar() desliga tudo.
+const ESPERAS_RECONEXAO = [3000, 6000, 12000, 30000, 60000];
+
 function iniciarRealtimeRobusto({ nome, tabelas, aoMudar, intervaloSeguranca = 300000 }) {
 
   let avisarPrimeiraCarga = null;
   const primeiraCarga = new Promise(resolve => { avisarPrimeiraCarga = resolve; });
 
   let canal = null;
+  let conectado = false;
+  let falhasSeguidas = 0;
+  let parado = false;
   let tentativaReconexao = null;
   let debounce = null;
   let mudouEscondida = false;
@@ -122,7 +185,10 @@ function iniciarRealtimeRobusto({ nome, tabelas, aoMudar, intervaloSeguranca = 3
 
   function conectar() {
 
+    if (parado) return;
+
     clearTimeout(tentativaReconexao);
+    conectado = false;
 
     // O canal novo vira o atual ANTES de remover o antigo: removeChannel avisa
     // CLOSED na hora, e se o antigo ainda fosse o atual esse aviso parecia uma
@@ -147,6 +213,8 @@ function iniciarRealtimeRobusto({ nome, tabelas, aoMudar, intervaloSeguranca = 3
       console.log('Status do canal Realtime:', status);
 
       if (status === 'SUBSCRIBED') {
+        conectado = true;
+        falhasSeguidas = 0;
         atualizarIndicadorAoVivo('ok');
         // Recarrega ao (re)conectar: pega o que mudou enquanto estava fora.
         const carga = aoMudar();
@@ -159,9 +227,13 @@ function iniciarRealtimeRobusto({ nome, tabelas, aoMudar, intervaloSeguranca = 3
       }
 
       if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') {
+        conectado = false;
+        if (parado) return;
         atualizarIndicadorAoVivo('reconectando');
         clearTimeout(tentativaReconexao);
-        tentativaReconexao = setTimeout(conectar, 3000);
+        const espera = ESPERAS_RECONEXAO[Math.min(falhasSeguidas, ESPERAS_RECONEXAO.length - 1)];
+        falhasSeguidas += 1;
+        tentativaReconexao = setTimeout(conectar, espera);
       }
     });
   }
@@ -170,7 +242,7 @@ function iniciarRealtimeRobusto({ nome, tabelas, aoMudar, intervaloSeguranca = 3
 
   let escondidaDesde = 0;
 
-  document.addEventListener('visibilitychange', () => {
+  function aoTrocarVisibilidade() {
     if (document.visibilityState !== 'visible') {
       escondidaDesde = Date.now();
       return;
@@ -181,20 +253,60 @@ function iniciarRealtimeRobusto({ nome, tabelas, aoMudar, intervaloSeguranca = 3
       mudouEscondida = false;
       aoMudar();
     }
-  });
+  }
 
-  window.addEventListener('online', () => {
+  // A internet voltou: só abre um canal novo se o atual não estiver
+  // funcionando (o navegador avisa "online" até em troca de rede Wi-Fi).
+  function aoFicarOnline() {
+    if (conectado) return;
     atualizarIndicadorAoVivo('reconectando');
+    falhasSeguidas = 0;
     conectar();
-  });
+  }
 
-  window.addEventListener('offline', () => atualizarIndicadorAoVivo('offline'));
+  function aoFicarOffline() {
+    atualizarIndicadorAoVivo('offline');
+  }
 
-  setInterval(() => {
+  document.addEventListener('visibilitychange', aoTrocarVisibilidade);
+  window.addEventListener('online', aoFicarOnline);
+  window.addEventListener('offline', aoFicarOffline);
+
+  const garantia = setInterval(() => {
     if (document.visibilityState === 'visible') aoMudar();
   }, intervaloSeguranca);
 
-  return { primeiraCarga };
+  function parar() {
+    parado = true;
+    clearTimeout(tentativaReconexao);
+    clearTimeout(debounce);
+    clearInterval(garantia);
+    document.removeEventListener('visibilitychange', aoTrocarVisibilidade);
+    window.removeEventListener('online', aoFicarOnline);
+    window.removeEventListener('offline', aoFicarOffline);
+    if (canal) client.removeChannel(canal);
+    canal = null;
+  }
+
+  return { primeiraCarga, parar };
+}
+
+// Liga o Realtime e faz a primeira carga da página uma vez só: usa a carga
+// que o Realtime faz ao conectar; se ele não conectar em `espera` ms, chama
+// cargaInicial(). Antes as páginas carregavam e o Realtime, ao conectar,
+// carregava tudo de novo.
+async function iniciarRealtimeComCarga({ cargaInicial, espera = 3000, ...opcoes }) {
+
+  const realtime = iniciarRealtimeRobusto(opcoes);
+
+  const conectou = await Promise.race([
+    realtime.primeiraCarga,
+    new Promise(resolve => setTimeout(() => resolve(false), espera))
+  ]);
+
+  if (!conectou) await cargaInicial();
+
+  return realtime;
 }
 
 function atualizarIndicadorAoVivo(estado) {
@@ -226,11 +338,15 @@ function atualizarIndicadorAoVivo(estado) {
 // Formatação
 // ---------------------------------------------------------------------------
 
+// Horário sempre no fuso do clube, mesmo num aparelho configurado em outro fuso.
+const FUSO_CLUBE = 'America/Sao_Paulo';
+
 function formatarDataHora(valor) {
 
   if (!valor) return '-';
 
   return new Date(valor).toLocaleString('pt-BR', {
+    timeZone: FUSO_CLUBE,
     day: '2-digit',
     month: '2-digit',
     year: 'numeric',
@@ -241,6 +357,45 @@ function formatarDataHora(valor) {
 
 function formatarMoeda(valor) {
   return Number(valor || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+}
+
+// ---------------------------------------------------------------------------
+// Dinheiro em centavos inteiros
+// ---------------------------------------------------------------------------
+
+// Tipos de movimentação que são entrada do jogador (mesma lista das visões
+// do banco, sql/016 e sql/017).
+const TIPOS_ENTRADA = ['Entrada', 'Registro', 'Rebuy', 'Add-on'];
+
+// Reais (número ou texto do banco) → centavos inteiros, arredondando meio
+// centavo para longe do zero, como o round() do Postgres (1,005 → 101).
+function paraCentavos(valor) {
+  const n = Number(valor);
+  if (!Number.isFinite(n)) return 0;
+  return (Math.sign(n) * Math.round(Math.abs(n) * 100 + 1e-6)) || 0;
+}
+
+function deCentavos(c) {
+  return c / 100;
+}
+
+// Reais arredondados a centavos (para comparar e mostrar).
+function arredondarReais(valor) {
+  return deCentavos(paraCentavos(valor));
+}
+
+// Saldo com sinal: "+ R$ 10,00", "- R$ 5,00" ou "R$ 0,00".
+function textoSaldo(valor) {
+  const c = paraCentavos(valor);
+  if (c === 0) return formatarMoeda(0);
+  return `${c > 0 ? '+' : '-'} ${formatarMoeda(Math.abs(deCentavos(c)))}`;
+}
+
+// Mesmo texto, com a cor (positivo / negativo / zero).
+function htmlValorSaldo(valor) {
+  const c = paraCentavos(valor);
+  const classe = c > 0 ? 'positivo' : c < 0 ? 'negativo' : 'hj-zero';
+  return `<span class="${classe}">${textoSaldo(valor)}</span>`;
 }
 
 // Texto para busca: minúsculo e sem acentos/til/cedilha ("Caião" → "caiao").
@@ -270,7 +425,9 @@ function compararBuscaJogador(a, b, termo) {
   return String(a.nome).localeCompare(String(b.nome));
 }
 
-// Mesmo cálculo de resultado usado nas páginas de cash game e diretor.
+// Mesmo cálculo de resultado usado nas páginas de cash game e diretor:
+//   resultado = Saídas − entradas não pagas + Pagamentos
+// Soma em centavos inteiros; devolve em reais.
 function calcularResultadoMovimentacoes(movs) {
 
   let entrada = 0;
@@ -280,20 +437,27 @@ function calcularResultadoMovimentacoes(movs) {
 
   movs.forEach(mov => {
 
-    if (mov.tipo === 'Entrada' || mov.tipo === 'Registro' || mov.tipo === 'Rebuy' || mov.tipo === 'Add-on') {
-      entrada += Number(mov.valor);
-      if (!mov.pago) entradaParaSaldo += Number(mov.valor);
+    const c = paraCentavos(mov.valor);
+
+    if (TIPOS_ENTRADA.includes(mov.tipo)) {
+      entrada += c;
+      if (!mov.pago) entradaParaSaldo += c;
     }
 
-    if (mov.tipo === 'Saída') saida += Number(mov.valor);
+    if (mov.tipo === 'Saída') saida += c;
 
     if (mov.tipo === 'Pagamento') {
-      entradaParaSaldo -= Number(mov.valor);
+      entradaParaSaldo -= c;
       temPagamento = true;
     }
   });
 
-  return { entrada, saida, temPagamento, resultado: saida - entradaParaSaldo };
+  return {
+    entrada: deCentavos(entrada),
+    saida: deCentavos(saida),
+    temPagamento,
+    resultado: deCentavos(saida - entradaParaSaldo)
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -350,9 +514,18 @@ function montarClassificacaoRanking(ranking, vinculos, resultados, ajustes) {
     return porJogador.get(nome);
   }
 
+  // Resultados agrupados por torneio uma vez só (antes filtrava a lista toda
+  // para cada torneio do ranking).
+  const resultadosPorTorneio = new Map();
+  resultados.forEach(r => {
+    const chave = String(r.torneio_id);
+    if (!resultadosPorTorneio.has(chave)) resultadosPorTorneio.set(chave, []);
+    resultadosPorTorneio.get(chave).push(r);
+  });
+
   vinculos.forEach(v => {
 
-    const doTorneio = resultados.filter(r => String(r.torneio_id) === String(v.torneio_id));
+    const doTorneio = resultadosPorTorneio.get(String(v.torneio_id)) || [];
 
     if (doTorneio.length === 0) return;
 
@@ -415,14 +588,19 @@ const centralHistorico = {
   periodoLog: '7',
   log: null,          // { itens, fim } do período atual; null = buscar de novo
   jogadores: null,    // id/nome para a busca nas sessões
+  abertas: null,      // movimentações em aberto já baixadas; null = buscar de novo
+  render: 0,          // nº do último desenho pedido (descarta respostas antigas)
   sessoes: []
 };
 
+// Meia-noite (no fuso do clube) de hoje ou de N-1 dias atrás.
+// O Brasil não tem horário de verão desde 2019: o fuso é sempre -03:00.
 function inicioPeriodoLog(periodo) {
   if (periodo === 'tudo') return null;
-  const inicio = new Date();
-  inicio.setHours(0, 0, 0, 0);
-  if (periodo !== 'hoje') inicio.setDate(inicio.getDate() - (Number(periodo) - 1));
+  const dias = periodo === 'hoje' ? 0 : Number(periodo) - 1;
+  const hojeNoClube = new Intl.DateTimeFormat('en-CA', { timeZone: FUSO_CLUBE }).format(new Date());
+  const inicio = new Date(`${hojeNoClube}T00:00:00-03:00`);
+  inicio.setUTCDate(inicio.getUTCDate() - dias);
   return inicio;
 }
 
@@ -432,6 +610,7 @@ function abrirCentralHistorico(opcoes = {}) {
   centralHistorico.limiteSessoes = 30;
   centralHistorico.log = null;
   centralHistorico.jogadores = null;
+  centralHistorico.abertas = null;
 
   garantirModalCentralHistorico();
 
@@ -577,8 +756,10 @@ function trocarAbaCentralHistorico(aba) {
 
   centralHistorico.aba = aba;
 
-  // Log sempre atualizado ao abrir a aba (só a primeira página do período).
+  // Ao tocar numa aba os dados vêm atualizados (Log: só a primeira página do
+  // período). A busca e o filtro, depois, só filtram o que já veio.
   if (aba === 'log') centralHistorico.log = null;
+  if (aba === 'abertas') centralHistorico.abertas = null;
 
   document.querySelectorAll('#modalCentralHistorico .ch-aba').forEach(b => {
     b.classList.toggle('ativa', b.dataset.aba === aba);
@@ -607,24 +788,39 @@ function movCombinaBusca(mov, termo) {
     .some(t => normalizarBusca(t).includes(termo));
 }
 
+// Cada aba devolve o HTML; só o pedido mais recente é desenhado. Sem isso,
+// uma aba lenta que respondesse depois apareceria por cima da aba escolhida.
 async function renderizarAbaCentralHistorico() {
 
   const conteudo = document.getElementById('chConteudo');
 
   if (!conteudo) return;
 
+  const pedido = ++centralHistorico.render;
+  const aba = centralHistorico.aba;
+
   conteudo.innerHTML = htmlCarregandoCentral();
   conteudo.setAttribute('aria-busy', 'true');
 
+  let html;
+
   try {
-    if (centralHistorico.aba === 'abertas') await renderizarAbertasCentral(conteudo);
-    if (centralHistorico.aba === 'sessoes') await renderizarSessoesCentral(conteudo);
-    if (centralHistorico.aba === 'log') await renderizarLogCentral(conteudo);
+    if (aba === 'abertas') html = await renderizarAbertasCentral();
+    if (aba === 'sessoes') html = await renderizarSessoesCentral();
+    if (aba === 'log') html = await renderizarLogCentral();
   } catch (erro) {
     console.error(erro);
-    conteudo.innerHTML = htmlVazioCentral(`Erro ao carregar: ${escapeHtml(erro.message || String(erro))}`, true);
+    html = htmlVazioCentral(`Erro ao carregar: ${escapeHtml(erro.message || String(erro))}`, true);
   }
 
+  if (pedido !== centralHistorico.render) return;
+
+  if (html && typeof html === 'object') {
+    html.aoDesenhar?.();
+    html = html.html;
+  }
+
+  conteudo.innerHTML = html || '';
   conteudo.removeAttribute('aria-busy');
 }
 
@@ -644,16 +840,23 @@ function htmlDetalhesMov(mov) {
   return html;
 }
 
-async function renderizarAbertasCentral(conteudo) {
+async function renderizarAbertasCentral() {
 
   const filtroMarcado = filtroCentralLigado();
   const somenteTorneio = filtroMarcado && !centralHistorico.opcoes.mesaId && centralHistorico.opcoes.torneioId;
   const somenteMesa = filtroMarcado && centralHistorico.opcoes.mesaId;
   const termo = textoBuscaCentral();
 
-  let abertas = await buscarTodas(() =>
-    client.from('movimentacoes').select(COLUNAS_MOV).is('sessao_finalizada_em', null).order('id', { ascending: false })
-  );
+  // Economia de tráfego: baixa uma vez ao abrir a aba; a busca e o filtro
+  // só filtram a lista guardada (antes baixava tudo a cada letra digitada).
+  if (!centralHistorico.abertas) {
+    centralHistorico.abertas = await buscarTodasPorId(
+      () => client.from('movimentacoes').select(COLUNAS_MOV).is('sessao_finalizada_em', null),
+      { decrescente: true }
+    );
+  }
+
+  let abertas = centralHistorico.abertas;
 
   if (somenteMesa) {
     const mesaId = String(centralHistorico.opcoes.mesaId);
@@ -677,11 +880,10 @@ async function renderizarAbertasCentral(conteudo) {
   abertas = abertas.filter(m => movCombinaBusca(m, termo));
 
   if (abertas.length === 0) {
-    conteudo.innerHTML = htmlVazioCentral('Nenhuma movimentação em aberto.');
-    return;
+    return htmlVazioCentral('Nenhuma movimentação em aberto.');
   }
 
-  conteudo.innerHTML = `
+  return `
     <p class="ch-dica"><strong>${abertas.length}</strong> movimentação(ões) em aberto. Desfazer remove a movimentação; ela fica guardada no Log e pode ser restaurada.</p>
     <div class="ch-lista">
       ${abertas.map(mov => htmlItemCentral({
@@ -730,18 +932,21 @@ async function sessoesFiltradasCentral() {
   };
 }
 
+// Itens de sessão já fechada: só leitura. Para corrigir um item, reabre-se a
+// sessão (ele volta para "Em aberto", onde pode ser desfeito). Assim o saldo
+// de um fechamento já acertado não muda sem a sessão voltar a ser conferida.
 function htmlItensSessaoCentral(movs) {
+  if (movs.length === 0) return htmlVazioCentral('Sessão sem itens.');
   return movs.map(mov => htmlItemCentral({
     detalhe: htmlDetalhesMov(mov),
     data: formatarDataHora(mov.data),
-    valor: formatarMoeda(mov.valor),
-    acoes: `<button type="button" class="ch-btn ch-btn-perigo" onclick="desfazerMovCentral(${mov.id}, true)">Desfazer</button>`
-  })).join('') || htmlVazioCentral('Sessão sem itens.');
+    valor: formatarMoeda(mov.valor)
+  })).join('') + '<p class="ch-dica">Para corrigir um item, toque em <strong>Reabrir</strong>: a sessão volta para "Em aberto" e o item pode ser desfeito lá.</p>';
 }
 
 function htmlSessaoCentral({ i, jogador, entrada, saida, itens, finalizada, resultado, acaoItens, acaoReabrir }) {
-  const classe = resultado >= 0 ? 'positivo' : 'negativo';
-  const sinal = resultado >= 0 ? '+' : '-';
+  const c = paraCentavos(resultado);
+  const classe = c > 0 ? 'positivo' : c < 0 ? 'negativo' : '';
 
   return `
     <div class="ch-sessao">
@@ -749,7 +954,7 @@ function htmlSessaoCentral({ i, jogador, entrada, saida, itens, finalizada, resu
         titulo: escapeHtml(jogador),
         detalhe: `Entrou ${formatarMoeda(entrada)} · Saiu ${formatarMoeda(saida)} · ${itens} item(ns)`,
         data: `Finalizada em ${formatarDataHora(finalizada)}`,
-        valor: `${sinal} ${formatarMoeda(Math.abs(resultado))}`,
+        valor: textoSaldo(resultado),
         classeValor: classe,
         acoes: `
           <button type="button" class="ch-btn" aria-expanded="false" aria-controls="chItens${i}" onclick="${acaoItens}">Itens</button>
@@ -772,34 +977,27 @@ function alternarExpansaoItensCentral(i) {
 
 // Uma linha pronta por sessão (visão relatorio_sessoes, sql/017); os itens
 // só são buscados ao tocar em "Itens" ou "Reabrir".
-async function renderizarSessoesDaVisao(conteudo, termo, filtradas) {
+async function renderizarSessoesDaVisao(termo, filtradas) {
 
   const VAZIO = htmlVazioCentral('Nenhuma sessão finalizada encontrada.');
 
   let consulta = client
     .from('relatorio_sessoes')
-    .select('jogador,sessao_finalizada_em,entrada,saida,resultado,itens');
+    .select('jogador,jogador_id,sessao_finalizada_em,entrada,saida,resultado,itens');
 
   if (filtradas) {
-    if (filtradas.chaves.length === 0) {
-      conteudo.innerHTML = VAZIO;
-      return true;
-    }
+    if (filtradas.chaves.length === 0) return VAZIO;
     const tempos = Array.from(new Set(filtradas.chaves.map(c => c.sessao_finalizada_em)));
     consulta = consulta.in('sessao_finalizada_em', tempos);
   }
 
   if (termo) {
     if (!centralHistorico.jogadores) {
-      const { data: jogadoresDB, error: erroJogadores } = await client.from('jogadores').select('id,nome');
-      if (erroJogadores) throw erroJogadores;
-      centralHistorico.jogadores = jogadoresDB || [];
+      // Todos os jogadores (sem o limite de 1000 linhas).
+      centralHistorico.jogadores = await buscarTodasPorId(() => client.from('jogadores').select('id,nome'));
     }
     const ids = centralHistorico.jogadores.filter(j => normalizarBusca(j.nome).includes(termo)).map(j => j.id);
-    if (ids.length === 0) {
-      conteudo.innerHTML = VAZIO;
-      return true;
-    }
+    if (ids.length === 0) return VAZIO;
     consulta = consulta.in('jogador_id', ids);
   }
 
@@ -823,14 +1021,13 @@ async function renderizarSessoesDaVisao(conteudo, termo, filtradas) {
     sessoes = (data || []).slice(0, centralHistorico.limiteSessoes);
   }
 
-  centralHistorico.sessoes = sessoes;
+  // A lista de sessões (usada por "Itens" e "Reabrir") só é trocada se este
+  // desenho for o mais recente.
+  const aoDesenhar = () => { centralHistorico.sessoes = sessoes; };
 
-  if (sessoes.length === 0) {
-    conteudo.innerHTML = VAZIO;
-    return true;
-  }
+  if (sessoes.length === 0) return { html: VAZIO, aoDesenhar };
 
-  conteudo.innerHTML = `
+  const html = `
     <p class="ch-dica">Reabrir devolve a sessão para "Movimentações em Aberto" para corrigir o fechamento.</p>
     <div class="ch-lista">
       ${sessoes.map((s, i) => htmlSessaoCentral({
@@ -848,17 +1045,21 @@ async function renderizarSessoesDaVisao(conteudo, termo, filtradas) {
     ${temMais ? htmlVerMaisCentral('centralHistorico.limiteSessoes += 30; renderizarAbaCentralHistorico();') : ''}
   `;
 
-  return true;
+  return { html, aoDesenhar };
 }
 
 async function buscarItensSessaoCentral(sessao) {
 
-  const { data, error } = await client
+  let consulta = client
     .from('movimentacoes')
     .select(COLUNAS_MOV)
-    .eq('jogador', sessao.jogador)
-    .eq('sessao_finalizada_em', sessao.sessao_finalizada_em)
-    .order('id', { ascending: false });
+    .eq('sessao_finalizada_em', sessao.sessao_finalizada_em);
+
+  consulta = sessao.jogador_id != null
+    ? consulta.eq('jogador_id', sessao.jogador_id)
+    : consulta.eq('jogador', sessao.jogador);
+
+  const { data, error } = await consulta.order('id', { ascending: false });
 
   if (error) throw error;
 
@@ -905,9 +1106,9 @@ async function reabrirSessaoDaVisaoCentral(i) {
   await reabrirSessaoCentral(movs.map(m => m.id).join(','));
 }
 
-async function renderizarSessoesCentral(conteudo) {
+async function renderizarSessoesCentral() {
   const filtradas = await sessoesFiltradasCentral();
-  await renderizarSessoesDaVisao(conteudo, textoBuscaCentral(), filtradas);
+  return renderizarSessoesDaVisao(textoBuscaCentral(), filtradas);
 }
 
 const NOMES_OPERACAO_LOG = {
@@ -999,7 +1200,7 @@ async function verMaisLogCentral(botao) {
   renderizarAbaCentralHistorico();
 }
 
-async function renderizarLogCentral(conteudo) {
+async function renderizarLogCentral() {
 
   const termo = textoBuscaCentral();
 
@@ -1008,8 +1209,7 @@ async function renderizarLogCentral(conteudo) {
       await buscarPaginaLogCentral();
     } catch (error) {
       if (/log_alteracoes/.test(error.message || '')) {
-        conteudo.innerHTML = htmlVazioCentral('O Log ainda não foi ativado. Rode o arquivo <strong>sql/002_log_movimentacoes.sql</strong> no Supabase.');
-        return;
+        return htmlVazioCentral('O Log ainda não foi ativado. Rode o arquivo <strong>sql/002_log_movimentacoes.sql</strong> no Supabase.');
       }
       throw error;
     }
@@ -1038,11 +1238,10 @@ async function renderizarLogCentral(conteudo) {
       : '';
 
   if (itens.length === 0) {
-    conteudo.innerHTML = `${periodos}${htmlVazioCentral(termo && !estado.fim ? 'Nada encontrado nos registros já carregados. Toque em "Ver mais" para procurar nos mais antigos.' : 'Nenhum registro no Log neste período.')}${botaoMais}`;
-    return;
+    return `${periodos}${htmlVazioCentral(termo && !estado.fim ? 'Nada encontrado nos registros já carregados. Toque em "Ver mais" para procurar nos mais antigos.' : 'Nenhum registro no Log neste período.')}${botaoMais}`;
   }
 
-  conteudo.innerHTML = `
+  return `
     ${periodos}
     <p class="ch-dica"><strong>${itens.length}</strong> registro(s)${estado.fim ? '' : ' (os mais recentes)'}. Itens desfeitos podem ser restaurados.</p>
     <div class="ch-lista">
@@ -1062,14 +1261,15 @@ async function renderizarLogCentral(conteudo) {
           : '';
       const alteracao = descreverAlteracaoLog(item);
       const podeRestaurar = item.operacao === 'DELETE' && ehMov;
+      const operacao = String(item.operacao || '');
 
       return htmlItemCentral({
-        topo: `<span class="ch-badge ch-badge-${item.operacao.toLowerCase()}">${NOMES_OPERACAO_LOG[item.operacao] || item.operacao}</span>`,
+        topo: `<span class="ch-badge ch-badge-${escapeHtml(operacao.toLowerCase())}">${escapeHtml(NOMES_OPERACAO_LOG[operacao] || operacao)}</span>`,
         titulo,
         detalhe: detalhe + (alteracao ? `${detalhe ? '<br>' : ''}${alteracao}` : ''),
         data: formatarDataHora(item.criado_em) + (item.usuario_email ? ' · ' + escapeHtml(item.usuario_email) : ''),
         valor: ehMov || ehRecolhimento ? formatarMoeda(dados.valor) : '',
-        acoes: podeRestaurar ? `<button type="button" class="ch-btn ch-btn-verde" onclick="restaurarMovCentral(${item.id})">Restaurar</button>` : ''
+        acoes: podeRestaurar ? `<button type="button" class="ch-btn ch-btn-verde" onclick="restaurarMovCentral(${Number(item.id)})">Restaurar</button>` : ''
       });
     }).join('')}
     </div>
@@ -1080,6 +1280,7 @@ async function renderizarLogCentral(conteudo) {
 async function aposAlteracaoCentral() {
 
   centralHistorico.log = null;
+  centralHistorico.abertas = null;
 
   await renderizarAbaCentralHistorico();
 
@@ -1088,19 +1289,27 @@ async function aposAlteracaoCentral() {
   }
 }
 
-async function desfazerMovCentral(id, finalizada = false) {
+// Só movimentações em aberto (itens de sessão fechada: reabrir primeiro).
+async function desfazerMovCentral(id) {
 
-  const aviso = finalizada
-    ? 'Desfazer esta movimentação de uma sessão já finalizada? O resultado dessa sessão no histórico vai mudar. Ela fica guardada no Log e pode ser restaurada.'
-    : 'Desfazer esta movimentação? Ela fica guardada no Log e pode ser restaurada.';
+  if (!await mostrarConfirm('Desfazer esta movimentação? Ela fica guardada no Log e pode ser restaurada.')) return;
 
-  if (!await mostrarConfirm(aviso)) return;
-
-  const { error } = await client.from('movimentacoes').delete().eq('id', id);
+  const { data, error } = await client
+    .from('movimentacoes')
+    .delete()
+    .eq('id', id)
+    .is('sessao_finalizada_em', null)
+    .select('id');
 
   if (error) {
     await mostrarAlerta('Erro ao desfazer movimentação');
     console.error(error);
+    return;
+  }
+
+  if (!data || data.length === 0) {
+    await mostrarAlerta('Nada foi desfeito: esta movimentação já foi fechada ou desfeita em outro aparelho.');
+    await aposAlteracaoCentral();
     return;
   }
 
@@ -1153,7 +1362,12 @@ async function restaurarMovCentral(idLog) {
   if (!await mostrarConfirm(`Restaurar ${dados.tipo} de ${formatarMoeda(dados.valor)} de ${dados.jogador}?`)) return;
 
   if (dados.id != null) {
-    const { data: existente } = await client.from('movimentacoes').select('id').eq('id', dados.id).maybeSingle();
+    const { data: existente, error: erroExistente } = await client.from('movimentacoes').select('id').eq('id', dados.id).maybeSingle();
+    if (erroExistente) {
+      console.error(erroExistente);
+      await mostrarAlerta('Não foi possível conferir a movimentação. Verifique a internet e tente de novo.');
+      return;
+    }
     if (existente) {
       await mostrarAlerta('Esta movimentação já foi restaurada.');
       return;
@@ -1170,7 +1384,10 @@ async function restaurarMovCentral(idLog) {
     return;
   }
 
-  if (error && dados.id != null) {
+  // Só tenta sem o id se o banco não aceitar id escolhido (coluna de id
+  // gerada sempre pelo banco). Em outros erros (ex.: queda de rede depois de
+  // gravar), gravar de novo sem id poderia duplicar.
+  if (error && error.code === '428C9' && dados.id != null) {
     delete dados.id;
     ({ error } = await client.from('movimentacoes').insert([dados]));
   }

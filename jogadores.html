@@ -1716,18 +1716,18 @@
       document.getElementById(id).classList.remove('disabled')
     );
 
-    await carregarDados();
+    // Uma carga só ao abrir: usa a que o Realtime faz ao conectar (js/comum.js).
+    await iniciarRealtimeComCarga({
+      nome: 'jogadores-realtime',
+      tabelas: ['jogadores', 'movimentacoes'],
+      aoMudar: () => carregarDados(),
+      cargaInicial: () => carregarDados()
+    });
 
     if (window.location.hash === '#novo') {
       history.replaceState(null, '', 'jogadores.html');
       abrirFormJogador();
     }
-
-    iniciarRealtimeRobusto({
-      nome: 'jogadores-realtime',
-      tabelas: ['jogadores', 'movimentacoes'],
-      aoMudar: () => carregarDados()
-    });
   })();
 
 </script>

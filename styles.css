@@ -2556,3 +2556,16 @@ body.mnu-gaveta .mini-relogio {
 .login-subtitulo { text-align: center; color: var(--apagado); margin-top: 0; margin-bottom: 24px; }
 .login-erro { margin-top: -4px; margin-bottom: 16px; }
 .login-botao { width: 100%; min-height: 44px; }
+
+/* Modal Em Aberto do jogador (js/historico-jogador.js) */
+.modal-box.hj-modal-largo { max-width: 720px; }
+.modal-box.hj-modal-lancar { max-width: 400px; }
+.modal-box.hj-modal-fechamento { max-width: 480px; }
+.hj-topo { margin-bottom: 14px; }
+.hj-conteudo { max-height: 52vh; overflow-y: auto; }
+.modal-acoes.hj-acoes-rodape { margin-top: 16px; justify-content: space-between; }
+.modal-acoes.hj-acoes-fechamento { margin-top: 6px; }
+.hj-obs { width: 100%; box-sizing: border-box; margin-bottom: 8px; resize: vertical; font: inherit; }
+.hj-btn-principal { flex: 1; }
+.hj-aviso-excedeu { color: var(--tx-ambar); font-size: 13px; }
+.hj-aviso-mudou { color: var(--tx-ambar); font-weight: 600; margin-bottom: 12px; }
