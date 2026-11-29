@@ -9,7 +9,8 @@
 
   <script src="js/tema.js"></script>
 
-  <script src="https://unpkg.com/@supabase/supabase-js@2"></script>
+  <script src="https://unpkg.com/@supabase/supabase-js@2.119.2/dist/umd/supabase.js" integrity="sha384-A97u3Qnt9GZHURO9YJZRe7VQgGUeFzcv6I1oIGnUTxQrCxnpQMwR0/G8F2zt9abZ" crossorigin="anonymous"></script>
+  <script src="js/supabase.js" data-sem-sessao></script>
   <script src="js/comum.js"></script>
 
   <link rel="stylesheet" href="styles.css">
@@ -119,13 +120,6 @@
 <script>
   // Página pública: sem login. Só chama a função ranking_publico(token),
   // que devolve um ranking e apenas se o código do link for válido.
-  const SUPABASE_URL = 'https://rpohgkhkfzuorngtellg.supabase.co';
-  const SUPABASE_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InJwb2hna2hrZnp1b3JuZ3RlbGxnIiwicm9sZSI6ImFub24iLCJpYXQiOjE3Nzg0NDA1NzcsImV4cCI6MjA5NDAxNjU3N30.ub-kiIOB2pm6o7Z5iv1dPuTE4hKwhmz6PraRgTts-Js';
-
-  const client = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY, {
-    auth: { persistSession: false, autoRefreshToken: false }
-  });
-
   const token = new URLSearchParams(location.search).get('t') || '';
 
   let dados = null;

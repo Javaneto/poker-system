@@ -2549,3 +2549,10 @@ body.mnu-gaveta .mini-relogio {
 .paginacao-btn { min-height: 40px; padding: 0 14px; }
 .paginacao-btn[disabled] { opacity: .45; pointer-events: none; }
 .paginacao-info { font-size: 14px; color: var(--apagado); font-variant-numeric: tabular-nums; }
+
+/* Login */
+.login-container { max-width: 380px; margin-top: 100px; }
+.login-titulo { text-align: center; margin-top: 0; margin-bottom: 4px; }
+.login-subtitulo { text-align: center; color: var(--apagado); margin-top: 0; margin-bottom: 24px; }
+.login-erro { margin-top: -4px; margin-bottom: 16px; }
+.login-botao { width: 100%; min-height: 44px; }

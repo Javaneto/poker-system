@@ -7,7 +7,8 @@
 
   <script src="js/tema.js"></script>
 
-  <script src="https://unpkg.com/@supabase/supabase-js@2"></script>
+  <script src="https://unpkg.com/@supabase/supabase-js@2.119.2/dist/umd/supabase.js" integrity="sha384-A97u3Qnt9GZHURO9YJZRe7VQgGUeFzcv6I1oIGnUTxQrCxnpQMwR0/G8F2zt9abZ" crossorigin="anonymous"></script>
+  <script src="js/supabase.js"></script>
   <script src="js/comum.js"></script>
   <script src="js/historico-jogador.js"></script>
 
@@ -370,12 +371,6 @@
 </div>
 
 <script>
-  const SUPABASE_URL = 'https://rpohgkhkfzuorngtellg.supabase.co';
-
-  const SUPABASE_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InJwb2hna2hrZnp1b3JuZ3RlbGxnIiwicm9sZSI6ImFub24iLCJpYXQiOjE3Nzg0NDA1NzcsImV4cCI6MjA5NDAxNjU3N30.ub-kiIOB2pm6o7Z5iv1dPuTE4hKwhmz6PraRgTts-Js';
-
-  const client = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
-
   const mesaId = new URLSearchParams(location.search).get('id');
   const ABAS = ['registros', 'financeiro', 'fechamento', 'historico'];
   const ROTULO_RECOLHIMENTO = { rake: 'Rake', caixinha: 'Caixinha', jackpot: 'Jackpot' };
@@ -1489,11 +1484,6 @@
   // ---------------------------------------------------------------------------
   // Início
   // ---------------------------------------------------------------------------
-
-  async function sair() {
-    await client.auth.signOut();
-    window.location.href = 'login.html';
-  }
 
   client.auth.onAuthStateChange((event, session) => {
     if (!session && event === 'SIGNED_OUT') {
