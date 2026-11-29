@@ -2254,9 +2254,10 @@ body.mnu-gaveta .mini-relogio {
   color: var(--texto-2);
 }
 
-.hj-fluxo.entrou svg { color: #16a34a; }
+/* Visão do jogador: entrou aumenta a dívida (vermelho), saiu é crédito (verde). */
+.hj-fluxo.entrou svg { color: #dc2626; }
 
-.hj-fluxo.saiu svg { color: #dc2626; }
+.hj-fluxo.saiu svg { color: #16a34a; }
 
 .hj-coluna-topo h3,
 .hj-lancamentos h3 {
