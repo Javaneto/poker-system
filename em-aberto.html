@@ -146,8 +146,9 @@
     return String(texto ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   }
 
+  // Reais arredondados a centavos (js/comum.js: arredonda meio centavo como o banco).
   function centavos(valor) {
-    return Math.round(Number(valor || 0) * 100) / 100;
+    return arredondarReais(valor);
   }
 
   function htmlValor(valor, { zeroComTraco = false } = {}) {
@@ -308,7 +309,7 @@
       }).join('');
     }
 
-    recarregarHistoricoJogador();
+    agendarRecargaHistoricoJogador();
   }
 
   function tratarCliqueJogador(e) {
@@ -355,12 +356,12 @@
     const buscaInicial = new URLSearchParams(location.search).get('busca');
     if (buscaInicial) document.getElementById('pesquisaAberto').value = buscaInicial;
 
-    await carregarDados();
-
-    iniciarRealtimeRobusto({
+    // Uma carga só ao abrir: usa a que o Realtime faz ao conectar (js/comum.js).
+    await iniciarRealtimeComCarga({
       nome: 'em-aberto-realtime',
       tabelas: ['movimentacoes', 'torneios'],
-      aoMudar: () => carregarDados()
+      aoMudar: () => carregarDados(),
+      cargaInicial: () => carregarDados()
     });
   })();
 </script>

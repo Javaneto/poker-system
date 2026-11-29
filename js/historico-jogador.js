@@ -3,21 +3,33 @@
  * (cash e torneio, de todas as sessões ainda não fechadas), botão Lançar
  * (Pagamento ou Cobrança) e Fechamento.
  *
- * Usado na página Em Aberto e no Cash Game (mesa).
+ * Usado na página Em Aberto, no Cash Game (mesa) e no Diretor.
  *
- * Usa as globais que a página já define:
- *   client, escapeHtml, mostrarAlerta, formatarMoeda, formatarDataHora,
- *   buscarTodas, calcularResultadoMovimentacoes
+ * Usa as globais de js/supabase.js, js/comum.js e da página:
+ *   client, escapeHtml, mostrarAlerta, mostrarConfirm, formatarMoeda,
+ *   formatarDataHora, buscarTodasPorId, calcularResultadoMovimentacoes,
+ *   paraCentavos, deCentavos, textoSaldo, htmlValorSaldo, gerarChaveOperacao,
+ *   erroDeRede, executarSerial, COLUNAS_MOV, FUSO_CLUBE
  *
  * Lançamentos gravados em movimentacoes com tipo 'Pagamento' (assim o
  * cálculo de saldo de todas as telas continua o mesmo):
  *   Pagamento → valor positivo, modalidade 'Cash' (jogador pagou: saldo +)
  *   Cobrança  → valor negativo, modalidade 'Cobrança' (jogador deve: saldo -)
  *   (lançamentos antigos com modalidade 'Dívida' também contam como Cobrança)
+ *
+ * Proteção contra duplicar (sql/023):
+ *   - Lançar envia uma chave (chave_operacao) gerada ao abrir o modal;
+ *     repetir depois de uma queda de rede não grava de novo.
+ *   - O Fechamento é feito pelo banco numa transação só
+ *     (fechar_sessao_jogador), que recusa se algo mudou desde a prévia.
+ *   Enquanto o sql/023 não rodar, cai no jeito antigo (sem essa proteção).
  */
 
-const HJ_TIPOS_ENTRADA = ['Entrada', 'Registro', 'Rebuy', 'Add-on'];
 const HJ_MODALIDADES_COBRANCA = ['Cobrança', 'Dívida'];
+
+// Acima disto, Lançar e Fechamento pedem uma confirmação a mais
+// (erro de digitação: R$ 10.000 no lugar de R$ 100).
+const HJ_LIMITE_CONFIRMACAO_CENTAVOS = 500000; // R$ 5.000,00
 
 function hjEhCobranca(mov) {
   return HJ_MODALIDADES_COBRANCA.includes(mov.modalidade);
@@ -25,12 +37,16 @@ function hjEhCobranca(mov) {
 
 const historicoJogador = {
   nome: null,
+  jogadorId: null,
+  abertura: 0,        // muda a cada vez que o modal abre (descarta cargas antigas)
   movs: [],
   torneios: [],
   opcoes: {},
   tipoLancamento: 'Pagamento',
+  chaveLancamento: null,
   carregando: 0,
-  fechamento: null   // { nome, ids, saldoAnterior, sessao, total }
+  // { jogadorId, nome, ids, saldoAnterior, sessao, total, chave, viaBanco, desatualizado }
+  fechamento: null
 };
 
 function hjGarantirModais() {
@@ -39,10 +55,10 @@ function hjGarantirModais() {
 
   const html = `
     <div id="modalHistJogador" class="modal-overlay">
-      <div class="modal-box" style="max-width:720px;">
+      <div class="modal-box hj-modal-largo">
         <h2 id="hjTitulo">Em Aberto</h2>
 
-        <div class="topbar" style="margin-bottom:14px;">
+        <div class="topbar hj-topo">
           <div class="hj-resultado-topo">
             <span>Resultado</span>
             <strong id="hjResultado">R$ 0,00</strong>
@@ -56,7 +72,7 @@ function hjGarantirModais() {
 
         <div id="hjCarregando" class="hj-vazio oculto">Carregando...</div>
 
-        <div id="hjConteudo" style="max-height:52vh;overflow-y:auto;">
+        <div id="hjConteudo" class="hj-conteudo">
           <div class="hj-colunas">
             <div class="hj-coluna">
               <div class="hj-coluna-topo">
@@ -83,15 +99,15 @@ function hjGarantirModais() {
           </div>
         </div>
 
-        <div class="modal-acoes" style="margin-top:16px;justify-content:space-between;">
-          <button type="button" class="btn-gray" onclick="fecharHistoricoJogador()">Fechar</button>
+        <div class="modal-acoes hj-acoes-rodape">
+          <button type="button" class="btn-gray" data-fechar-modal onclick="fecharHistoricoJogador()">Fechar</button>
           <button type="button" id="hjBtnFechamento" class="btn-red" onclick="hjAbrirFechamento()">Fechamento</button>
         </div>
       </div>
     </div>
 
     <div id="modalLancarJogador" class="modal-overlay">
-      <div class="modal-box" style="max-width:400px;">
+      <div class="modal-box hj-modal-lancar">
         <h2 id="hjLancarTitulo">Registrar Pagamento</h2>
 
         <p id="hjLancarResumo" class="modal-resumo"></p>
@@ -111,24 +127,29 @@ function hjGarantirModais() {
         <input type="number" id="hjLancarValor" placeholder="0,00" min="0" step="0.01" inputmode="decimal">
 
         <label class="rotulo-campo" for="hjLancarObs" id="hjLancarObsRotulo">Observações *</label>
-        <textarea id="hjLancarObs" placeholder="Observações" rows="2" maxlength="300" style="width:100%;box-sizing:border-box;margin-bottom:8px;resize:vertical;font:inherit;"></textarea>
+        <textarea id="hjLancarObs" class="hj-obs" placeholder="Observações" rows="2" maxlength="300"></textarea>
 
         <p id="hjLancarDica" class="hj-dica"></p>
 
         <div class="modal-acoes">
-          <button type="button" class="btn-gray" onclick="hjFecharModal('modalLancarJogador')">Cancelar</button>
-          <button type="button" id="hjBtnConfirmarLancar" class="btn-green" style="flex:1;" onclick="confirmarLancamentoJogador()">Registrar Pagamento</button>
+          <button type="button" class="btn-gray" data-fechar-modal onclick="hjFecharModal('modalLancarJogador')">Cancelar</button>
+          <button type="button" id="hjBtnConfirmarLancar" class="btn-green hj-btn-principal" onclick="confirmarLancamentoJogador()">Registrar Pagamento</button>
         </div>
       </div>
     </div>
 
     <div id="modalFechamento" class="modal-overlay">
-      <div class="modal-box" style="max-width:480px;">
+      <div class="modal-box hj-modal-fechamento">
         <h2 id="fechamentoTitulo">Fechamento</h2>
 
         <div id="fechamentoCarregando" class="hj-dica">Carregando saldo do jogador...</div>
 
         <div id="fechamentoConteudo" class="oculto">
+          <div id="fechAvisoMudou" class="hj-caixa hj-aviso-mudou oculto" role="alert">
+            Os lançamentos deste jogador mudaram (outro aparelho lançou ou fechou).
+            Cancele e abra o Fechamento de novo para ver os valores certos.
+          </div>
+
           <div class="hj-resumo">
             <div class="hj-resumo-linha">
               <span>Saldo anterior do jogador</span>
@@ -165,8 +186,8 @@ function hjGarantirModais() {
           </label>
         </div>
 
-        <div class="modal-acoes" style="margin-top:6px;">
-          <button type="button" class="btn-gray" onclick="hjFecharModal('modalFechamento')">Cancelar</button>
+        <div class="modal-acoes hj-acoes-fechamento">
+          <button type="button" class="btn-gray" data-fechar-modal onclick="hjFecharModal('modalFechamento')">Cancelar</button>
           <button type="button" id="btnConfirmarFechamento" class="btn-green disabled" onclick="hjConfirmarFechamento()">Confirmar fechamento</button>
         </div>
       </div>
@@ -188,24 +209,8 @@ function hjFecharModal(id) {
   document.getElementById(id)?.classList.remove('aberto');
 }
 
-function hjValorCentavos(valor) {
-  return Math.round(Number(valor || 0) * 100) / 100;
-}
-
-function hjHtmlValor(valor) {
-  const v = hjValorCentavos(valor);
-  if (Math.abs(v) < 0.005) return `<span class="hj-zero">${formatarMoeda(0)}</span>`;
-  return `<span class="${v > 0 ? 'positivo' : 'negativo'}">${v > 0 ? '+' : '-'} ${formatarMoeda(Math.abs(v))}</span>`;
-}
-
-function hjTextoValor(valor) {
-  const v = hjValorCentavos(valor);
-  if (Math.abs(v) < 0.005) return formatarMoeda(0);
-  return `${v > 0 ? '+' : '-'} ${formatarMoeda(Math.abs(v))}`;
-}
-
 function hjDataCurta(valor) {
-  return new Date(valor).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+  return new Date(valor).toLocaleString('pt-BR', { timeZone: FUSO_CLUBE, day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
 }
 
 function hjEhLancamento(mov) {
@@ -222,15 +227,30 @@ function hjNomeTorneio(id) {
   return historicoJogador.torneios.find(t => String(t.id) === String(id))?.nome || 'Torneio';
 }
 
+// O banco ainda não tem o sql/023 (função ou coluna nova não encontrada).
+function hjFaltaSql023(error) {
+  return ['PGRST202', 'PGRST204', '42883', '42703'].includes(error?.code);
+}
+
+function hjMesmosIds(a, b) {
+  if (a.length !== b.length) return false;
+  const x = [...a].map(Number).sort((p, q) => p - q);
+  const y = [...b].map(Number).sort((p, q) => p - q);
+  return x.every((v, i) => v === y[i]);
+}
+
 // ---------- abrir / carregar ----------
 
-// opcoes: { aoMudar: () => void }  (chamado depois de lançar ou fechar)
+// opcoes: { aoMudar: () => void, jogadorId }  (aoMudar: depois de lançar ou fechar)
 async function abrirHistoricoJogador(nome, opcoes = {}) {
 
   hjGarantirModais();
 
+  historicoJogador.abertura += 1;
   historicoJogador.nome = nome;
+  historicoJogador.jogadorId = opcoes.jogadorId ?? null;
   historicoJogador.movs = [];
+  historicoJogador.fechamento = null;
   historicoJogador.opcoes = opcoes;
 
   document.getElementById('hjTitulo').textContent = `Em Aberto — ${nome}`;
@@ -243,11 +263,36 @@ function historicoJogadorAberto() {
   return !!historicoJogador.nome && !!document.getElementById('modalHistJogador')?.classList.contains('aberto');
 }
 
+// Código do jogador (as consultas usam o id: não quebram se o nome mudar).
+async function hjResolverJogador() {
+
+  if (historicoJogador.jogadorId != null) return historicoJogador.jogadorId;
+
+  const { data, error } = await client
+    .from('jogadores')
+    .select('id,nome')
+    .eq('nome', historicoJogador.nome)
+    .maybeSingle();
+
+  if (error) throw error;
+
+  if (!data) {
+    const erro = new Error('Jogador não encontrado');
+    erro.hjMensagem = 'Jogador não encontrado no cadastro (o nome pode ter sido alterado). Feche e abra de novo.';
+    throw erro;
+  }
+
+  historicoJogador.jogadorId = data.id;
+  historicoJogador.nome = data.nome;
+  document.getElementById('hjTitulo').textContent = `Em Aberto — ${data.nome}`;
+  return data.id;
+}
+
 async function recarregarHistoricoJogador({ mostrarCarregando = false } = {}) {
 
   if (!historicoJogadorAberto()) return;
 
-  const nome = historicoJogador.nome;
+  const abertura = historicoJogador.abertura;
   const chamada = ++historicoJogador.carregando;
 
   if (mostrarCarregando) {
@@ -261,16 +306,18 @@ async function recarregarHistoricoJogador({ mostrarCarregando = false } = {}) {
 
   let movs;
   let torneios;
+  let mensagemErro = 'Erro ao carregar o histórico. Feche e tente de novo.';
 
   try {
-    movs = await buscarTodas(() => client
-      .from('movimentacoes')
-      .select('*')
-      .eq('jogador', nome)
-      .is('sessao_finalizada_em', null)
-      .order('id', { ascending: true }));
+    const jogadorId = await hjResolverJogador();
 
-    const ids = [...new Set((movs || []).filter(m => m.torneio_id).map(m => m.torneio_id))];
+    movs = await buscarTodasPorId(() => client
+      .from('movimentacoes')
+      .select(COLUNAS_MOV)
+      .eq('jogador_id', jogadorId)
+      .is('sessao_finalizada_em', null));
+
+    const ids = [...new Set(movs.filter(m => m.torneio_id).map(m => m.torneio_id))];
 
     torneios = [];
 
@@ -281,14 +328,16 @@ async function recarregarHistoricoJogador({ mostrarCarregando = false } = {}) {
     }
   } catch (erro) {
     console.error(erro);
+    if (erro.hjMensagem) mensagemErro = erro.hjMensagem;
     movs = null;
   }
 
-  // Outra carga começou (ou o modal mudou de jogador) enquanto esta rodava.
-  if (chamada !== historicoJogador.carregando || nome !== historicoJogador.nome) return;
+  // Outra carga começou (ou o modal foi fechado/aberto para outro jogador).
+  if (chamada !== historicoJogador.carregando || abertura !== historicoJogador.abertura) return;
+  if (!historicoJogadorAberto()) return;
 
   if (!movs) {
-    document.getElementById('hjCarregando').textContent = 'Erro ao carregar o histórico. Feche e tente de novo.';
+    document.getElementById('hjCarregando').textContent = mensagemErro;
     document.getElementById('hjCarregando').classList.remove('oculto');
     document.getElementById('hjConteudo').classList.add('oculto');
     return;
@@ -302,10 +351,21 @@ async function recarregarHistoricoJogador({ mostrarCarregando = false } = {}) {
   document.getElementById('hjConteudo').classList.remove('oculto');
 
   renderizarHistoricoJogador();
+  hjConferirFechamentoAtual();
+}
+
+// Para as páginas chamarem depois de recarregar os dados (ex.: aviso do
+// Realtime): atualiza o modal se estiver aberto. Pedidos seguidos viram uma
+// carga só.
+function agendarRecargaHistoricoJogador() {
+  if (!historicoJogadorAberto()) return Promise.resolve();
+  return executarSerial('historico-jogador', () => recarregarHistoricoJogador());
 }
 
 function fecharHistoricoJogador() {
+  historicoJogador.abertura += 1;
   historicoJogador.nome = null;
+  historicoJogador.jogadorId = null;
   historicoJogador.movs = [];
   historicoJogador.fechamento = null;
   hjFecharModal('modalFechamento');
@@ -323,7 +383,7 @@ function hjHtmlLinhaMov(mov, { comTorneio = false } = {}) {
 
   let titulo = escapeHtml(mov.tipo);
   if (hjEhLancamento(mov)) titulo = escapeHtml(rotuloLancamento(mov));
-  else if (mov.pago && HJ_TIPOS_ENTRADA.includes(mov.tipo)) titulo += ' · pago';
+  else if (mov.pago && TIPOS_ENTRADA.includes(mov.tipo)) titulo += ' · pago';
 
   const valor = hjEhLancamento(mov) ? Math.abs(Number(mov.valor)) : Number(mov.valor);
   const classeValor = hjEhCobranca(mov) ? ' class="negativo"' : '';
@@ -353,7 +413,7 @@ function hjRenderizarColuna(movs, prefixo, comTorneio) {
 
   const calc = calcularResultadoMovimentacoes(movs);
 
-  document.getElementById(`hjCol${prefixo}Total`).innerHTML = movs.length ? hjHtmlValor(calc.resultado) : '';
+  document.getElementById(`hjCol${prefixo}Total`).innerHTML = movs.length ? htmlValorSaldo(calc.resultado) : '';
   document.getElementById(`hjCol${prefixo}Sub`).innerHTML = movs.length
     ? `<span class="hj-fluxo entrou" title="Entrou" aria-label="Entrou ${formatarMoeda(calc.entrada)}">${HJ_ICONE_ENTROU}${formatarMoeda(calc.entrada)}</span>`
       + `<span class="hj-fluxo saiu" title="Saiu" aria-label="Saiu ${formatarMoeda(calc.saida)}">${HJ_ICONE_SAIU}${formatarMoeda(calc.saida)}</span>`
@@ -370,9 +430,10 @@ function renderizarHistoricoJogador() {
   const movs = historicoJogador.movs;
 
   const total = calcularResultadoMovimentacoes(movs).resultado;
+  const totalCentavos = paraCentavos(total);
   const el = document.getElementById('hjResultado');
-  el.textContent = hjTextoValor(total);
-  el.className = total >= 0 ? 'positivo' : 'negativo';
+  el.textContent = textoSaldo(total);
+  el.className = totalCentavos >= 0 ? 'positivo' : 'negativo';
 
   const cash = movs.filter(m => !hjEhLancamento(m) && !m.torneio_id);
   const torneio = movs.filter(m => !hjEhLancamento(m) && m.torneio_id);
@@ -395,6 +456,9 @@ function abrirLancamentoJogador() {
 
   if (!historicoJogador.nome) return;
   if (document.getElementById('hjBtnLancar').classList.contains('disabled')) return;
+
+  // Uma chave por lançamento: tentar de novo após erro reaproveita a mesma.
+  historicoJogador.chaveLancamento = gerarChaveOperacao();
 
   document.getElementById('hjLancarResumo').textContent = `Jogador: ${historicoJogador.nome}`;
   document.getElementById('hjLancarValor').value = '';
@@ -433,129 +497,196 @@ function selecionarTipoLancamento(tipo) {
 async function confirmarLancamentoJogador() {
 
   const nome = historicoJogador.nome;
+  const jogadorId = historicoJogador.jogadorId;
   const btn = document.getElementById('hjBtnConfirmarLancar');
 
-  if (!nome || btn.classList.contains('disabled')) return;
+  if (!nome || jogadorId == null || btn.classList.contains('disabled')) return;
 
-  const valor = hjValorCentavos(parseFloat(document.getElementById('hjLancarValor').value));
-  const observacao = document.getElementById('hjLancarObs').value.trim();
-  const cobranca = historicoJogador.tipoLancamento === 'Cobrança';
-
-  if (!(valor > 0)) {
-    await mostrarAlerta('Informe um valor válido.');
-    return;
-  }
-
-  if (!observacao) {
-    await mostrarAlerta(cobranca ? 'Informe a descrição / motivo do débito.' : 'A observação é obrigatória.');
-    document.getElementById('hjLancarObs').focus();
-    return;
-  }
-
+  // Bloqueia já (antes de qualquer espera): um segundo clique não passa.
   btn.classList.add('disabled');
 
-  const { error } = await client
-    .from('movimentacoes')
-    .insert([{
+  try {
+    const valorCentavos = paraCentavos(parseFloat(document.getElementById('hjLancarValor').value));
+    const observacao = document.getElementById('hjLancarObs').value.trim();
+    const cobranca = historicoJogador.tipoLancamento === 'Cobrança';
+    const nomeTipo = cobranca ? 'cobrança' : 'pagamento';
+
+    if (!(valorCentavos > 0)) {
+      await mostrarAlerta('Informe um valor válido.');
+      return;
+    }
+
+    if (!observacao) {
+      await mostrarAlerta(cobranca ? 'Informe a descrição / motivo do débito.' : 'A observação é obrigatória.');
+      document.getElementById('hjLancarObs').focus();
+      return;
+    }
+
+    if (valorCentavos > HJ_LIMITE_CONFIRMACAO_CENTAVOS
+        && !await mostrarConfirm(`Confirmar ${nomeTipo} de ${formatarMoeda(deCentavos(valorCentavos))} para ${nome}? O valor é alto: confira se não houve erro de digitação.`)) {
+      return;
+    }
+
+    // Sem "data": o banco grava a hora dele (o relógio do aparelho pode estar errado).
+    const registro = {
+      jogador_id: jogadorId,
       jogador: nome,
       tipo: 'Pagamento',
-      valor: cobranca ? -valor : valor,
+      valor: deCentavos(cobranca ? -valorCentavos : valorCentavos),
       modalidade: cobranca ? 'Cobrança' : 'Cash',
       pago: false,
-      data: new Date().toISOString(),
-      observacao
-    }]);
+      observacao,
+      chave_operacao: historicoJogador.chaveLancamento
+    };
 
-  btn.classList.remove('disabled');
+    let { error } = await client.from('movimentacoes').insert([registro]);
 
-  if (error) {
-    console.error(error);
-    await mostrarAlerta(cobranca ? 'Erro ao lançar a cobrança.' : 'Erro ao lançar o pagamento.');
-    return;
+    // Banco sem o sql/023: grava sem a chave (jeito antigo).
+    if (error && hjFaltaSql023(error)) {
+      delete registro.chave_operacao;
+      ({ error } = await client.from('movimentacoes').insert([registro]));
+    }
+
+    // Mesma chave já gravada: foi a tentativa anterior que chegou ao banco.
+    if (error && error.code === '23505') error = null;
+
+    if (error) {
+      console.error(error);
+      await mostrarAlerta(erroDeRede(error)
+        ? `Sem conexão com o servidor. Não dá para saber se o ${nomeTipo} foi gravado. Quando a internet voltar, toque em "${btn.textContent}" de novo: ele não duplica.`
+        : `Erro ao lançar o ${nomeTipo}.`);
+      return;
+    }
+
+    hjFecharModal('modalLancarJogador');
+    await recarregarHistoricoJogador();
+    if (historicoJogador.opcoes.aoMudar) historicoJogador.opcoes.aoMudar();
+  } finally {
+    btn.classList.remove('disabled');
   }
-
-  hjFecharModal('modalLancarJogador');
-  await recarregarHistoricoJogador();
-  if (historicoJogador.opcoes.aoMudar) historicoJogador.opcoes.aoMudar();
 }
 
 // ---------- fechamento ----------
 
-async function hjInserirPagamento(nome, valor, observacao) {
+// Prévia pelo banco (sql/023). null = erro. 'sem-sql' = banco sem o sql/023.
+async function hjPreviaDoBanco(jogadorId) {
 
-  return client
-    .from('movimentacoes')
-    .insert([{
-      jogador: nome,
-      tipo: 'Pagamento',
-      valor,
-      modalidade: 'Cash',
-      pago: false,
-      data: new Date().toISOString(),
-      ...(observacao ? { observacao } : {})
-    }])
-    .select()
-    .single();
+  const { data, error } = await client.rpc('previa_fechamento', { p_jogador_id: jogadorId });
+
+  if (error) {
+    if (hjFaltaSql023(error)) return 'sem-sql';
+    console.error(error);
+    return null;
+  }
+
+  if (!data) return null;
+
+  return {
+    ids: (data.ids || []).map(Number),
+    saldoAnterior: Number(data.saldo_anterior),
+    sessao: Number(data.sessao),
+    total: Number(data.total)
+  };
+}
+
+// Jeito antigo (banco sem o sql/023): saldo anterior somado no navegador.
+async function hjPreviaNoNavegador(jogadorId, movs) {
+
+  let anteriores;
+
+  try {
+    anteriores = await buscarTodasPorId(() => client
+      .from('movimentacoes')
+      .select('id,tipo,valor,pago')
+      .eq('jogador_id', jogadorId)
+      .not('sessao_finalizada_em', 'is', null));
+  } catch (e) {
+    console.error(e);
+    return null;
+  }
+
+  const anteriorC = paraCentavos(calcularResultadoMovimentacoes(anteriores).resultado);
+  const sessaoC = paraCentavos(calcularResultadoMovimentacoes(movs).resultado);
+
+  return {
+    ids: movs.map(m => Number(m.id)),
+    saldoAnterior: deCentavos(anteriorC),
+    sessao: deCentavos(sessaoC),
+    total: deCentavos(anteriorC + sessaoC)
+  };
 }
 
 async function hjAbrirFechamento() {
 
   const nome = historicoJogador.nome;
+  const jogadorId = historicoJogador.jogadorId;
   const movs = historicoJogador.movs;
+  const abertura = historicoJogador.abertura;
 
-  if (!nome || !movs.length) return;
+  if (!nome || jogadorId == null || !movs.length) return;
   if (document.getElementById('hjBtnFechamento').classList.contains('disabled')) return;
+
+  historicoJogador.fechamento = null;
 
   document.getElementById('fechamentoTitulo').textContent = `Fechamento — ${nome}`;
   document.getElementById('fechamentoCarregando').classList.remove('oculto');
   document.getElementById('fechamentoConteudo').classList.add('oculto');
+  document.getElementById('fechAvisoMudou').classList.add('oculto');
   document.getElementById('btnConfirmarFechamento').classList.add('disabled');
   document.getElementById('modalFechamento').classList.add('aberto');
 
-  // Saldo anterior = sessões já fechadas do jogador (mesmo número da tela Jogadores).
-  let anteriores;
+  let viaBanco = true;
+  let previa = await hjPreviaDoBanco(jogadorId);
 
-  try {
-    anteriores = await buscarTodas(() => client
-      .from('movimentacoes')
-      .select('id,tipo,valor,pago')
-      .eq('jogador', nome)
-      .not('sessao_finalizada_em', 'is', null)
-      .order('id', { ascending: true }));
-  } catch (e) {
-    anteriores = null;
-    console.error(e);
+  if (previa === 'sem-sql') {
+    viaBanco = false;
+    previa = await hjPreviaNoNavegador(jogadorId, movs);
   }
 
-  if (!anteriores) {
+  // O modal foi fechado ou trocou de jogador enquanto carregava.
+  if (abertura !== historicoJogador.abertura || !historicoJogadorAberto()) return;
+
+  if (!previa) {
     hjFecharModal('modalFechamento');
     await mostrarAlerta('Não foi possível carregar o saldo do jogador. Tente novamente.');
     return;
   }
 
-  const saldoAnterior = hjValorCentavos(calcularResultadoMovimentacoes(anteriores).resultado);
-  const sessao = hjValorCentavos(calcularResultadoMovimentacoes(movs).resultado);
+  if (previa.ids.length === 0) {
+    hjFecharModal('modalFechamento');
+    await mostrarAlerta('Este jogador não tem mais nada em aberto (pode ter sido fechado em outro aparelho).');
+    await recarregarHistoricoJogador();
+    return;
+  }
 
   const f = historicoJogador.fechamento = {
+    jogadorId,
     nome,
-    ids: movs.map(m => m.id),
-    saldoAnterior,
-    sessao,
-    total: hjValorCentavos(saldoAnterior + sessao)
+    ids: previa.ids,
+    saldoAnterior: previa.saldoAnterior,
+    sessao: previa.sessao,
+    total: previa.total,
+    chave: gerarChaveOperacao(),
+    viaBanco,
+    desatualizado: false
   };
 
-  document.getElementById('fechSaldoAnterior').innerHTML = hjHtmlValor(saldoAnterior);
-  document.getElementById('fechSessao').innerHTML = hjHtmlValor(sessao);
-  document.getElementById('fechTotal').innerHTML = hjHtmlValor(f.total);
+  // A lista na tela estava velha: recarrega para bater com a prévia do banco.
+  if (!hjMesmosIds(f.ids, movs.map(m => m.id))) agendarRecargaHistoricoJogador();
 
-  const zerado = Math.abs(f.total) < 0.005;
-  const jogadorDeve = f.total < 0;
+  document.getElementById('fechSaldoAnterior').innerHTML = htmlValorSaldo(f.saldoAnterior);
+  document.getElementById('fechSessao').innerHTML = htmlValorSaldo(f.sessao);
+  document.getElementById('fechTotal').innerHTML = htmlValorSaldo(f.total);
+
+  const totalC = paraCentavos(f.total);
+  const zerado = totalC === 0;
+  const jogadorDeve = totalC < 0;
 
   document.getElementById('fechamentoZerado').classList.toggle('oculto', !zerado);
   document.getElementById('fechamentoAcerto').classList.toggle('oculto', zerado);
 
   document.getElementById('fechRotulo').textContent = jogadorDeve ? 'Receber do jogador agora (R$)' : 'Pagar ao jogador agora (R$)';
-  document.getElementById('btnFechTudo').textContent = `Tudo (${formatarMoeda(Math.abs(f.total))})`;
+  document.getElementById('btnFechTudo').textContent = `Tudo (${formatarMoeda(Math.abs(deCentavos(totalC)))})`;
   document.getElementById('fechDica').textContent = jogadorDeve
     ? 'O jogador está devendo. Digite quanto ele paga agora. Vazio = tudo fica no saldo do jogador; valor parcial deixa o restante no saldo; valor maior vira crédito do jogador.'
     : 'O clube deve ao jogador. Digite quanto o clube paga agora. Vazio = tudo fica no saldo do jogador; valor parcial deixa o restante no saldo; valor maior fica como dívida do jogador.';
@@ -569,16 +700,33 @@ async function hjAbrirFechamento() {
   hjAtualizarFechamento();
 }
 
+// A lista do jogador foi recarregada (Realtime, outra tela) com o Fechamento
+// aberto: se os lançamentos mudaram, os valores do Fechamento estão velhos.
+function hjConferirFechamentoAtual() {
+
+  const f = historicoJogador.fechamento;
+
+  if (!f || f.desatualizado) return;
+  if (!document.getElementById('modalFechamento')?.classList.contains('aberto')) return;
+
+  if (!hjMesmosIds(historicoJogador.movs.map(m => m.id), f.ids)) {
+    f.desatualizado = true;
+    document.getElementById('fechAvisoMudou').classList.remove('oculto');
+    hjAtualizarFechamento();
+  }
+}
+
 function hjPreencherTudoFechamento() {
   const f = historicoJogador.fechamento;
   if (!f) return;
-  document.getElementById('fechValor').value = Math.abs(f.total).toFixed(2);
+  document.getElementById('fechValor').value = Math.abs(deCentavos(paraCentavos(f.total))).toFixed(2);
   hjAtualizarFechamento();
 }
 
-function hjValorAgoraFechamento() {
-  const v = hjValorCentavos(parseFloat(document.getElementById('fechValor').value));
-  return isNaN(v) || v < 0 ? 0 : v;
+// Valor digitado em "Receber/Pagar agora", em centavos (inválido ou negativo = 0).
+function hjCentavosAgoraFechamento() {
+  const c = paraCentavos(parseFloat(document.getElementById('fechValor').value));
+  return c > 0 ? c : 0;
 }
 
 function hjAtualizarFechamento() {
@@ -586,38 +734,141 @@ function hjAtualizarFechamento() {
   const f = historicoJogador.fechamento;
   if (!f) return;
 
-  const total = f.total;
-  const zerado = Math.abs(total) < 0.005;
-  const jogadorDeve = total < 0;
-  const maximo = Math.abs(total);
-  const agora = hjValorAgoraFechamento();
-  const excedeu = agora > maximo + 0.004;
+  const totalC = paraCentavos(f.total);
+  const zerado = totalC === 0;
+  const jogadorDeve = totalC < 0;
+  const maximoC = Math.abs(totalC);
+  const agoraC = hjCentavosAgoraFechamento();
+  const excedeu = agoraC > maximoC;
 
   // Saldo que fica para o jogador depois do fechamento.
-  const restante = zerado ? 0 : hjValorCentavos(jogadorDeve ? total + agora : total - agora);
+  const restanteC = zerado ? 0 : (jogadorDeve ? totalC + agoraC : totalC - agoraC);
+  const restante = deCentavos(restanteC);
+  const agora = deCentavos(agoraC);
 
   const verbo = jogadorDeve ? 'Receber agora' : 'Pagar agora';
   const previa = document.getElementById('fechPrevia');
 
-  previa.innerHTML = `${verbo}: <strong>${formatarMoeda(agora)}</strong>. Fica no saldo do jogador: <strong>${hjHtmlValor(restante)}</strong>.`;
+  previa.innerHTML = `${verbo}: <strong>${formatarMoeda(agora)}</strong>. Fica no saldo do jogador: <strong>${htmlValorSaldo(restante)}</strong>.`;
 
   // Valor acima do saldo é permitido: a diferença vira crédito (ou dívida) do jogador.
   if (excedeu) {
-    previa.innerHTML += `<br><span style="color:var(--tx-ambar);font-size:13px;">O valor passa do saldo (${formatarMoeda(maximo)}): ${jogadorDeve ? 'o jogador fica com crédito' : 'o jogador fica devendo'} de ${formatarMoeda(Math.abs(restante))}.</span>`;
+    previa.innerHTML += `<br><span class="hj-aviso-excedeu">O valor passa do saldo (${formatarMoeda(deCentavos(maximoC))}): ${jogadorDeve ? 'o jogador fica com crédito' : 'o jogador fica devendo'} de ${formatarMoeda(Math.abs(restante))}.</span>`;
   }
 
   let texto;
 
   if (zerado) {
     texto = 'Conferi todos os lançamentos. Confirmo este fechamento.';
-  } else if (agora > 0) {
-    texto = `Conferi todos os lançamentos e o ${jogadorDeve ? 'recebimento' : 'pagamento ao jogador'} de ${formatarMoeda(agora)}, ficando ${hjTextoValor(restante)} no saldo do jogador. Confirmo este fechamento.`;
+  } else if (agoraC > 0) {
+    texto = `Conferi todos os lançamentos e o ${jogadorDeve ? 'recebimento' : 'pagamento ao jogador'} de ${formatarMoeda(agora)}, ficando ${textoSaldo(restante)} no saldo do jogador. Confirmo este fechamento.`;
   } else {
-    texto = `Conferi todos os lançamentos. Nada ${jogadorDeve ? 'recebido' : 'pago'} agora: ${hjTextoValor(restante)} fica no saldo do jogador. Confirmo este fechamento.`;
+    texto = `Conferi todos os lançamentos. Nada ${jogadorDeve ? 'recebido' : 'pago'} agora: ${textoSaldo(restante)} fica no saldo do jogador. Confirmo este fechamento.`;
   }
 
   document.getElementById('fechTextoConferi').textContent = texto;
-  document.getElementById('btnConfirmarFechamento').classList.toggle('disabled', !document.getElementById('fechConferi').checked);
+  document.getElementById('btnConfirmarFechamento').classList.toggle(
+    'disabled',
+    !document.getElementById('fechConferi').checked || f.desatualizado
+  );
+}
+
+// Fechamento pelo banco (sql/023): uma transação só. Em queda de rede tenta
+// de novo com a MESMA chave: o banco não repete o que já gravou.
+async function hjFecharViaBanco(f, agoraC) {
+
+  const parametros = {
+    p_jogador_id: f.jogadorId,
+    p_ids: f.ids,
+    p_total: f.total,
+    p_valor_agora: deCentavos(agoraC),
+    p_chave: f.chave
+  };
+
+  let resposta;
+
+  for (let tentativa = 1; tentativa <= 3; tentativa++) {
+    resposta = await client.rpc('fechar_sessao_jogador', parametros);
+    if (!erroDeRede(resposta.error)) break;
+    if (tentativa < 3) await new Promise(r => setTimeout(r, 1500 * tentativa));
+  }
+
+  const { error } = resposta;
+
+  if (!error) return true;
+
+  console.error(error);
+
+  if (error.message === 'MUDOU') {
+    f.desatualizado = true;
+    hjFecharModal('modalFechamento');
+    await mostrarAlerta('Os lançamentos deste jogador mudaram desde que o Fechamento foi aberto (outro aparelho lançou ou fechou). Nada foi gravado. Confira a lista e abra o Fechamento de novo.');
+    await recarregarHistoricoJogador();
+    return false;
+  }
+
+  if (erroDeRede(error)) {
+    await mostrarAlerta('Sem conexão com o servidor. Não dá para saber se o fechamento foi gravado. Quando a internet voltar, toque em "Confirmar fechamento" de novo: ele não duplica.');
+    return false;
+  }
+
+  await mostrarAlerta('Erro ao fechar a sessão. Nada foi gravado; tente de novo.');
+  return false;
+}
+
+// Jeito antigo (banco sem o sql/023): dois passos pelo navegador.
+async function hjFecharNoNavegador(f, agoraC) {
+
+  const ids = [...f.ids];
+  const jogadorDeve = paraCentavos(f.total) < 0;
+
+  if (agoraC > 0) {
+
+    // Jogador devendo: pagamento positivo (abate a dívida).
+    // Clube devendo: pagamento negativo (abate o crédito do jogador).
+    const { data, error } = await client
+      .from('movimentacoes')
+      .insert([{
+        jogador_id: f.jogadorId,
+        jogador: f.nome,
+        tipo: 'Pagamento',
+        valor: deCentavos(jogadorDeve ? agoraC : -agoraC),
+        modalidade: 'Cash',
+        pago: false,
+        observacao: jogadorDeve ? 'Recebido no fechamento' : 'Pago ao jogador no fechamento'
+      }])
+      .select('id')
+      .single();
+
+    if (error || !data) {
+      console.error(error);
+      await mostrarAlerta(erroDeRede(error)
+        ? 'Sem conexão com o servidor. Confira a lista do jogador antes de tentar de novo: o valor pode ter sido lançado.'
+        : 'Erro ao registrar o ' + (jogadorDeve ? 'recebimento' : 'pagamento') + '. Nada foi fechado; tente novamente.');
+      await recarregarHistoricoJogador();
+      return false;
+    }
+
+    ids.push(data.id);
+  }
+
+  // Hora do fechamento: a do aparelho só neste jeito antigo (o sql/023 usa a do banco).
+  const { error } = await client
+    .from('movimentacoes')
+    .update({ sessao_finalizada_em: new Date().toISOString() })
+    .in('id', ids)
+    .is('sessao_finalizada_em', null);
+
+  if (error) {
+    console.error(error);
+    await mostrarAlerta('Erro ao fechar a sessão. ' + (agoraC > 0 ? 'O valor recebido/pago já foi lançado e aparece na lista; ' : '') + 'tente o fechamento de novo.');
+    hjFecharModal('modalFechamento');
+    await recarregarHistoricoJogador();
+    if (historicoJogador.opcoes.aoMudar) historicoJogador.opcoes.aoMudar();
+    return false;
+  }
+
+  return true;
 }
 
 async function hjConfirmarFechamento() {
@@ -628,53 +879,35 @@ async function hjConfirmarFechamento() {
   if (!f || btn.classList.contains('disabled')) return;
   if (!document.getElementById('fechConferi').checked) return;
 
-  const total = f.total;
-  const zerado = Math.abs(total) < 0.005;
-  const agora = zerado ? 0 : hjValorAgoraFechamento();
-  const aoMudar = historicoJogador.opcoes.aoMudar;
-
-  btn.classList.add('disabled');
-
-  const ids = [...f.ids];
-
-  if (agora > 0) {
-
-    // Jogador devendo: pagamento positivo (abate a dívida).
-    // Clube devendo: pagamento negativo (abate o crédito do jogador).
-    const jogadorDeve = total < 0;
-    const { data, error } = await hjInserirPagamento(
-      f.nome,
-      jogadorDeve ? agora : -agora,
-      jogadorDeve ? 'Recebido no fechamento' : 'Pago ao jogador no fechamento'
-    );
-
-    if (error || !data) {
-      console.error(error);
-      btn.classList.remove('disabled');
-      await mostrarAlerta('Erro ao registrar o ' + (jogadorDeve ? 'recebimento' : 'pagamento') + '. Nada foi fechado; tente novamente.');
-      return;
-    }
-
-    ids.push(data.id);
-  }
-
-  const { error } = await client
-    .from('movimentacoes')
-    .update({ sessao_finalizada_em: new Date().toISOString() })
-    .in('id', ids)
-    .is('sessao_finalizada_em', null);
-
-  if (error) {
-    console.error(error);
-    btn.classList.remove('disabled');
-    await mostrarAlerta('Erro ao fechar a sessão. ' + (agora > 0 ? 'O valor recebido/pago já foi lançado e aparece na lista; ' : '') + 'tente o fechamento de novo.');
-    await recarregarHistoricoJogador();
-    if (aoMudar) aoMudar();
+  if (f.desatualizado) {
+    await mostrarAlerta('Os lançamentos deste jogador mudaram. Cancele e abra o Fechamento de novo.');
     return;
   }
 
-  fecharHistoricoJogador();
-  if (aoMudar) aoMudar();
+  // Bloqueia já (antes de qualquer espera): um segundo clique não passa.
+  btn.classList.add('disabled');
+
+  try {
+    const totalC = paraCentavos(f.total);
+    const agoraC = totalC === 0 ? 0 : hjCentavosAgoraFechamento();
+
+    if (agoraC > HJ_LIMITE_CONFIRMACAO_CENTAVOS
+        && !await mostrarConfirm(`Confirmar ${totalC < 0 ? 'recebimento' : 'pagamento'} de ${formatarMoeda(deCentavos(agoraC))} no fechamento de ${f.nome}? O valor é alto: confira se não houve erro de digitação.`)) {
+      return;
+    }
+
+    const ok = f.viaBanco ? await hjFecharViaBanco(f, agoraC) : await hjFecharNoNavegador(f, agoraC);
+
+    if (!ok) return;
+
+    const aoMudar = historicoJogador.opcoes.aoMudar;
+    fecharHistoricoJogador();
+    if (aoMudar) aoMudar();
+  } finally {
+    // Volta o botão ao estado certo (depende do "Conferi" e de "mudou").
+    if (historicoJogador.fechamento === f) hjAtualizarFechamento();
+    else btn.classList.remove('disabled');
+  }
 }
 
 // ---------- impressão ----------
@@ -685,6 +918,7 @@ async function imprimirMovimentacaoJogador(id) {
 
   if (!mov) return;
 
+  // Abre a janela já no clique (depois de esperar o banco o navegador bloquearia).
   const janela = window.open('', '', 'width=420,height=700');
 
   if (!janela) {
@@ -695,14 +929,18 @@ async function imprimirMovimentacaoJogador(id) {
   const tipo = hjEhLancamento(mov) ? rotuloLancamento(mov) : mov.tipo;
 
   // CPF/telefone vêm do cadastro do jogador.
-  const { data: cadastro } = await client
-    .from('jogadores')
-    .select('cpf,telefone')
-    .eq('nome', mov.jogador)
-    .maybeSingle();
+  let consulta = client.from('jogadores').select('cpf,telefone');
+  consulta = mov.jogador_id != null ? consulta.eq('id', mov.jogador_id) : consulta.eq('nome', mov.jogador);
 
-  const cpf = cadastro?.cpf || '-';
-  const telefone = cadastro?.telefone || '-';
+  const { data: cadastro, error } = await consulta.maybeSingle();
+
+  let cpf = cadastro?.cpf || '-';
+  let telefone = cadastro?.telefone || '-';
+
+  if (error) {
+    console.error(error);
+    cpf = telefone = '(não carregado — sem conexão)';
+  }
 
   janela.document.write(`
     <html>
@@ -711,14 +949,17 @@ async function imprimirMovimentacaoJogador(id) {
         @page { size: 79mm auto; margin: 2mm; }
         html, body { width: 75mm; margin: 0; padding: 0; font-family: monospace; font-size: 15px; font-weight: 600; line-height: 1.2; overflow: hidden; }
         h2, p { margin: 0; padding: 0; }
+        .titulo { text-align: center; margin: 0 0 4px 0; font-size: 22px; }
+        .subtitulo { text-align: center; margin: 0 0 10px 0; font-size: 14px; }
+        .valor { text-align: center; }
       </style>
     </head>
     <body>
-      <h2 style="text-align:center;margin:0 0 4px 0;font-size:22px;">RPG Poker Club</h2>
-      <p style="text-align:center;margin:0 0 10px 0;font-size:14px;">Termo de Movimentação</p>
+      <h2 class="titulo">RPG Poker Club</h2>
+      <p class="subtitulo">Termo de Movimentação</p>
       <br>
       <p>Eu, ${escapeHtml(mov.jogador)}, declaro movimentação no valor de:</p>
-      <h2 style="text-align:center;">${formatarMoeda(Math.abs(Number(mov.valor)))}</h2>
+      <h2 class="valor">${formatarMoeda(Math.abs(Number(mov.valor)))}</h2>
       <br>
       <p>Tipo: ${escapeHtml(tipo)}</p>
       <p>Modalidade: ${escapeHtml(mov.torneio_id ? 'Torneio' : (mov.modalidade || '-'))}</p>
@@ -739,27 +980,5 @@ async function imprimirMovimentacaoJogador(id) {
   janela.print();
 }
 
-// ---------- Esc ----------
-
-// Fase de captura: roda antes do Esc da página. Só fecha os nossos modais
-// quando nenhum modal da página (aviso, confirmar) está por cima.
-document.addEventListener('keydown', e => {
-
-  if (e.key !== 'Escape' || !document.getElementById('modalHistJogador')) return;
-
-  const nossos = ['modalHistJogador', 'modalLancarJogador', 'modalFechamento'];
-  const outrosAbertos = [...document.querySelectorAll('.modal-overlay.aberto')].some(el => !nossos.includes(el.id));
-
-  if (outrosAbertos) return;
-
-  if (document.getElementById('modalFechamento').classList.contains('aberto')) {
-    hjFecharModal('modalFechamento');
-    e.stopImmediatePropagation();
-  } else if (document.getElementById('modalLancarJogador').classList.contains('aberto')) {
-    hjFecharModal('modalLancarJogador');
-    e.stopImmediatePropagation();
-  } else if (historicoJogadorAberto()) {
-    fecharHistoricoJogador();
-    e.stopImmediatePropagation();
-  }
-}, true);
+// O Esc destes modais é tratado pelo js/menu.js (fecha só o de cima, pelo
+// botão marcado com data-fechar-modal).

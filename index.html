@@ -332,12 +332,12 @@
 
     if (await abrirMesaAtivaUnica()) return;
 
-    await carregarDados();
-
-    iniciarRealtimeRobusto({
+    // Uma carga só ao abrir: usa a que o Realtime faz ao conectar (js/comum.js).
+    await iniciarRealtimeComCarga({
       nome: 'cash-mesas-realtime',
       tabelas: ['cash_mesas', 'cash_mesa_jogadores', 'movimentacoes'],
-      aoMudar: () => carregarDados()
+      aoMudar: () => carregarDados(),
+      cargaInicial: () => carregarDados()
     });
   })();
 </script>

@@ -417,8 +417,9 @@
     }[c]));
   }
 
-  const centavos = v => Math.round(Number(v || 0) * 100);
-  const reais = c => c / 100;
+  // Centavos inteiros (js/comum.js: arredonda meio centavo como o banco).
+  const centavos = paraCentavos;
+  const reais = deCentavos;
   const somar = lista => reais(lista.reduce((s, item) => s + centavos(item.valor), 0));
 
   // Valor na tela (respeita o "olhinho"); modais e avisos usam formatarMoeda direto.
@@ -566,7 +567,9 @@
   // mudou); qualquer outra chamada recarrega tudo.
   function carregarDados(parcial = false) {
     if (!parcial) tabelasMudadasMesa = null;
-    return executarSerial('dados-cash-mesa', carregarDadosAgora);
+    // Depois de recarregar, atualiza também o modal Em Aberto do jogador, se
+    // estiver aberto (o Fechamento percebe se os lançamentos mudaram).
+    return executarSerial('dados-cash-mesa', carregarDadosAgora).then(agendarRecargaHistoricoJogador);
   }
 
   function mostrarAvisoMesa(html) {
@@ -1505,15 +1508,15 @@
 
     adminLiberado = true;
 
-    await carregarDados();
-
-    iniciarRealtimeRobusto({
+    // Uma carga só ao abrir: usa a que o Realtime faz ao conectar (js/comum.js).
+    await iniciarRealtimeComCarga({
       nome: 'cash-mesa-realtime',
       tabelas: ['cash_mesas', 'cash_mesa_jogadores', 'cash_mesa_recolhimentos', 'movimentacoes', 'jogadores'],
       aoMudar: tabelas => {
         if (tabelas) tabelasMudadasMesa = new Set([...(tabelasMudadasMesa || []), ...tabelas]);
-        carregarDados(!!tabelas);
-      }
+        return carregarDados(!!tabelas);
+      },
+      cargaInicial: () => carregarDados()
     });
 
     // Atualiza o tempo de mesa dos jogadores a cada minuto.

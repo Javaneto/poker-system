@@ -2232,14 +2232,16 @@
 
   // Uma carga por vez; se pedirem outra durante a carga, roda de novo no fim
   // (a tela nunca fica com dados mais velhos que o último pedido).
+  // Depois de recarregar, atualiza também o modal Em Aberto do jogador, se
+  // estiver aberto (o Fechamento percebe se os lançamentos mudaram).
   function carregarDados() {
     cargaCompletaPedida = true;
-    return executarSerial('dados-torneio', carregarDadosAgora);
+    return executarSerial('dados-torneio', carregarDadosAgora).then(agendarRecargaHistoricoJogador);
   }
 
   function carregarDadosParcial(tabelas) {
     tabelasMudadasRealtime = new Set([...(tabelasMudadasRealtime || []), ...tabelas]);
-    return executarSerial('dados-torneio', carregarDadosAgora);
+    return executarSerial('dados-torneio', carregarDadosAgora).then(agendarRecargaHistoricoJogador);
   }
 
   async function carregarDadosAgora() {
