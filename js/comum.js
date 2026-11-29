@@ -90,7 +90,18 @@ const MENSAGENS_ERRO_BANCO = {
   NOME_OBRIGATORIO: 'Informe o nome do torneio.',
   VALORES_OBRIGATORIOS: 'Informe ao menos um tipo de entrada com valor.',
   VALOR_TORNEIO_INVALIDO: 'Confira os valores: de R$ 0 a R$ 1.000.000,00, no máximo 2 casas, rake não maior que o valor, fichas e limites sem número negativo.',
-  TORNEIO_NAO_ENCONTRADO: 'Este torneio não existe mais (foi excluído em outro aparelho).'
+  TORNEIO_NAO_ENCONTRADO: 'Este torneio não existe mais (foi excluído em outro aparelho).',
+  // Diretor (sql/027)
+  TORNEIO_ENCERRADO: 'Este torneio já foi encerrado. Não é possível registrar novos pagamentos.',
+  JA_INSCRITO: 'Este jogador já está registrado neste torneio (registrado em outro aparelho).',
+  NAO_INSCRITO: 'Este jogador ainda não fez o registro (buy-in) neste torneio.',
+  LIMITE_REBUY: 'Este jogador já atingiu o limite de rebuy do torneio.',
+  LIMITE_ADDON: 'Este jogador já atingiu o limite de add-on do torneio.',
+  TIPO_ENTRADA_INVALIDO: 'Esta opção não está mais configurada no torneio (mudou em outro aparelho).',
+  VALOR_RELOGIO_INVALIDO: 'Valor inválido para o relógio: confira o nível e os minutos.',
+  NIVEIS_INVALIDOS: 'Confira os níveis: duração de 1 a 600 minutos, números sem sinal negativo e big blind não menor que o small.',
+  ESTRUTURA_EM_USO: 'Esta estrutura de blinds está em uso por um torneio aberto e não pode ser excluída.',
+  ESTRUTURA_NAO_ENCONTRADA: 'Esta estrutura de blinds não existe mais (foi excluída em outro aparelho).'
 };
 
 // Mensagem para o operador: recusa conhecida do banco ou a padrão.
