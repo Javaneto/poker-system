@@ -59,12 +59,12 @@
         <div class="cg-kpi-valor" id="kpiJogadores">-</div>
       </div>
       <div class="cg-kpi">
-        <div class="cg-kpi-rotulo"><svg class="cg-ico" viewBox="0 0 24 24" fill="none" stroke="#16a34a" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 7l10 10M17 8v9H8"/></svg>Compras</div>
-        <div class="cg-kpi-valor positivo" id="kpiCompras">-</div>
+        <div class="cg-kpi-rotulo"><svg class="cg-ico" viewBox="0 0 24 24" fill="none" stroke="#dc2626" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 7l10 10M17 8v9H8"/></svg>Compras</div>
+        <div class="cg-kpi-valor negativo" id="kpiCompras">-</div>
       </div>
       <div class="cg-kpi">
-        <div class="cg-kpi-rotulo"><svg class="cg-ico" viewBox="0 0 24 24" fill="none" stroke="#dc2626" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 17L7 7M7 16V7h9"/></svg>Devoluções</div>
-        <div class="cg-kpi-valor negativo" id="kpiDevolucoes">-</div>
+        <div class="cg-kpi-rotulo"><svg class="cg-ico" viewBox="0 0 24 24" fill="none" stroke="#16a34a" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 17L7 7M7 16V7h9"/></svg>Devoluções</div>
+        <div class="cg-kpi-valor positivo" id="kpiDevolucoes">-</div>
       </div>
       <div class="cg-kpi">
         <div class="cg-kpi-rotulo"><svg class="cg-ico" viewBox="0 0 24 24" fill="none" stroke="#d97706" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2v20M17 6H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></svg>Financeiro</div>
@@ -815,8 +815,8 @@
     const naMesa = sentados();
 
     document.getElementById('caixaFichas').innerHTML =
-      linhaValor('Total Compras:', t.compras, 'positivo') +
-      linhaValor('Total Devoluções:', t.devolucoes, 'negativo') +
+      linhaValor('Total Compras:', t.compras, 'negativo') +
+      linhaValor('Total Devoluções:', t.devolucoes, 'positivo') +
       linhaValor('Rake:', t.rake) +
       linhaValor('Caixinha:', t.caixinha) +
       linhaValor('Jackpot:', t.jackpot) +

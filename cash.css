@@ -54,8 +54,9 @@
 
 .cg-badge.ativo { background: var(--tint-verde); color: var(--tx-verde); }
 .cg-badge.encerrado { background: var(--superficie-3); color: var(--apagado); }
-.cg-badge.compra { background: var(--tint-ambar); color: var(--tx-ambar); }
-.cg-badge.devolucao { background: var(--tint-vermelho); color: var(--tx-vermelho); }
+/* Visão do jogador: compra aumenta a dívida (vermelho), devolução é crédito (verde). */
+.cg-badge.compra { background: var(--tint-vermelho); color: var(--tx-vermelho); }
+.cg-badge.devolucao { background: var(--tint-verde); color: var(--tx-verde); }
 .cg-badge.rake { background: var(--tint-azul); color: var(--tx-azul); }
 .cg-badge.caixinha { background: var(--tint-indigo); color: var(--tx-indigo); }
 .cg-badge.pago { background: var(--tint-verde); color: var(--tx-verde); }
