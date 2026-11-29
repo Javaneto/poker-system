@@ -162,6 +162,74 @@
     .situacao-ok { background: var(--superficie-3); color: var(--texto-2); }
     .situacao-inativo { background: var(--superficie-3); color: var(--apagado-2); }
 
+    .abas-linha {
+      display: flex;
+      gap: 4px;
+      border-bottom: 1px solid var(--borda);
+      margin: 18px 0 6px;
+      overflow-x: auto;
+      overflow-y: hidden;
+    }
+
+    .aba-linha {
+      background: none;
+      box-shadow: none;
+      color: var(--apagado);
+      font-weight: 700;
+      min-height: 42px;
+      padding: 8px 14px;
+      border-radius: 0;
+      border-bottom: 2px solid transparent;
+      margin-bottom: -1px;
+      white-space: nowrap;
+    }
+
+    .aba-linha:hover { background: none; color: var(--texto-2); }
+
+    .aba-linha.ativa {
+      color: var(--texto-2);
+      border-bottom-color: var(--tx-verde);
+    }
+
+    .det-painel {
+      max-height: 300px;
+      overflow-y: auto;
+    }
+
+    .sessao-jog {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 12px 4px;
+      border-bottom: 1px solid var(--borda);
+    }
+
+    .sessao-jog:last-child { border-bottom: none; }
+
+    .sessao-jog-data {
+      color: var(--apagado);
+      font-size: 13px;
+    }
+
+    .sessao-jog-direita {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-shrink: 0;
+    }
+
+    .sessao-jog-valor {
+      font-weight: 800;
+      min-width: 92px;
+      text-align: right;
+    }
+
+    .btn-mais-sessoes {
+      width: 100%;
+      margin-top: 8px;
+    }
+
     .linha-jogador {
       cursor: pointer;
     }
@@ -475,8 +543,12 @@
 
     <div class="grade-detalhe" id="detalheNumeros"></div>
 
-    <h3>Últimas movimentações</h3>
-    <div id="detalheMovs" style="max-height:300px;overflow-y:auto;"></div>
+    <div class="abas-linha" role="tablist" aria-label="Histórico do jogador">
+      <button type="button" class="aba-linha ativa" role="tab" id="abaDetSessoes" aria-selected="true" aria-controls="detalheSessoes" onclick="mostrarAbaDetalhe('sessoes')">Sessões</button>
+      <button type="button" class="aba-linha" role="tab" id="abaDetMovs" aria-selected="false" aria-controls="detalheMovs" onclick="mostrarAbaDetalhe('movs')">Últimas movimentações</button>
+    </div>
+    <div id="detalheSessoes" role="tabpanel" aria-labelledby="abaDetSessoes" class="det-painel"></div>
+    <div id="detalheMovs" role="tabpanel" aria-labelledby="abaDetMovs" class="det-painel oculto"></div>
 
     <div class="modal-acoes" style="margin-top:16px;">
       <button class="btn-blue" id="btnEditarDetalhe" onclick="abrirFormJogador(jogadorDetalhe)">Editar</button>
@@ -935,9 +1007,135 @@
       document.getElementById(id).classList.toggle('disabled', !adminLiberado)
     );
 
-    document.getElementById('modalDetalhe').classList.add('aberto');
+    const modal = document.getElementById('modalDetalhe');
+    const reabrindo = modal.classList.contains('aberto') && cacheDetalhe.jogadorId === String(j.id);
 
-    renderizarMovsDetalhe(j, res);
+    // Assinatura do resumo: se nada mudou para este jogador, o que já foi
+    // buscado continua valendo (o Realtime reabre o detalhe a cada mudança
+    // de qualquer jogador; assim não repetimos consultas à toa).
+    const assinatura = [res.qtdMovs, res.qtdAbertas, res.saldoGeral, res.saldoAberto, res.sessoesCash, res.torneios, res.ultima].join('|');
+
+    if (cacheDetalhe.jogadorId !== String(j.id) || cacheDetalhe.assinatura !== assinatura) {
+      cacheDetalhe = { jogadorId: String(j.id), assinatura, sessoes: null, temMaisSessoes: false, movs: null };
+    }
+
+    if (!reabrindo) abaDetalhe = 'sessoes';
+
+    modal.classList.add('aberto');
+
+    mostrarAbaDetalhe(abaDetalhe);
+  }
+
+  // ---------- abas do detalhe (Sessões / Últimas movimentações) ----------
+
+  const SESSOES_POR_PAGINA = 20;
+  let abaDetalhe = 'sessoes';
+  let cacheDetalhe = { jogadorId: null, assinatura: null, sessoes: null, temMaisSessoes: false, movs: null };
+
+  // Cada aba só busca no banco quando é aberta, e uma vez por jogador.
+  function mostrarAbaDetalhe(aba) {
+
+    abaDetalhe = aba;
+
+    const sessoes = aba === 'sessoes';
+    document.getElementById('abaDetSessoes').classList.toggle('ativa', sessoes);
+    document.getElementById('abaDetSessoes').setAttribute('aria-selected', String(sessoes));
+    document.getElementById('abaDetMovs').classList.toggle('ativa', !sessoes);
+    document.getElementById('abaDetMovs').setAttribute('aria-selected', String(!sessoes));
+    document.getElementById('detalheSessoes').classList.toggle('oculto', !sessoes);
+    document.getElementById('detalheMovs').classList.toggle('oculto', sessoes);
+
+    if (!jogadorDetalhe) return;
+
+    const res = resumoPorNome.get(jogadorDetalhe.nome);
+
+    if (sessoes) renderizarSessoesDetalhe(jogadorDetalhe, res);
+    else renderizarMovsDetalhe(jogadorDetalhe, res);
+  }
+
+  function htmlSessaoJogador({ data, etiqueta, classeEtiqueta, valor }) {
+    const zerado = Math.abs(valor) < 0.005;
+    const classeValor = zerado ? '' : (valor > 0 ? 'positivo' : 'negativo');
+    const texto = zerado ? formatarMoeda(0) : (valor < 0 ? '-' : '') + formatarMoeda(Math.abs(valor));
+    return `
+      <div class="sessao-jog">
+        <span class="sessao-jog-data">${data}</span>
+        <div class="sessao-jog-direita">
+          <span class="situacao ${classeEtiqueta}">${etiqueta}</span>
+          <strong class="sessao-jog-valor ${classeValor}">${texto}</strong>
+        </div>
+      </div>
+    `;
+  }
+
+  // Sessões finalizadas: uma linha pronta por sessão (visão relatorio_sessoes,
+  // sql/017), só as colunas usadas, 20 por vez. A sessão em aberto vem do
+  // resumo que já está na tela (sem consulta extra).
+  async function renderizarSessoesDetalhe(j, res, { maisSessoes = false } = {}) {
+
+    const alvo = document.getElementById('detalheSessoes');
+
+    if (!cacheDetalhe.sessoes || maisSessoes) {
+
+      if (!cacheDetalhe.sessoes) alvo.innerHTML = '<p style="color:var(--apagado);">Carregando...</p>';
+
+      const inicio = maisSessoes ? cacheDetalhe.sessoes.length : 0;
+      const { data, error } = await client
+        .from('relatorio_sessoes')
+        .select('sessao_finalizada_em,resultado')
+        .eq('jogador_id', j.id)
+        .order('ultimo_id', { ascending: false })
+        .range(inicio, inicio + SESSOES_POR_PAGINA); // uma a mais: diz se há outra página
+
+      if (jogadorDetalhe?.id !== j.id || cacheDetalhe.jogadorId !== String(j.id)) return;
+
+      if (error) {
+        console.error(error);
+        alvo.innerHTML = '<p style="color:var(--apagado);">Não foi possível carregar as sessões.</p>';
+        return;
+      }
+
+      const linhas = data || [];
+      cacheDetalhe.temMaisSessoes = linhas.length > SESSOES_POR_PAGINA;
+      cacheDetalhe.sessoes = (maisSessoes ? cacheDetalhe.sessoes : []).concat(linhas.slice(0, SESSOES_POR_PAGINA));
+    }
+
+    if (abaDetalhe !== 'sessoes') return;
+
+    const linhas = [];
+
+    if (res.qtdAbertas > 0) {
+      linhas.push(htmlSessaoJogador({
+        data: 'Em aberto agora',
+        etiqueta: 'Em jogo',
+        classeEtiqueta: 'situacao-jogo',
+        valor: res.saldoAberto
+      }));
+    }
+
+    cacheDetalhe.sessoes.forEach(s => {
+      const valor = Number(s.resultado || 0);
+      const zerada = Math.abs(valor) < 0.005;
+      linhas.push(htmlSessaoJogador({
+        data: `Finalizada em ${formatarDataHora(s.sessao_finalizada_em)}`,
+        etiqueta: zerada ? 'Quitada' : (valor > 0 ? 'Crédito' : 'Pendente'),
+        classeEtiqueta: zerada ? 'situacao-ok' : (valor > 0 ? 'situacao-credito' : 'situacao-deve'),
+        valor
+      }));
+    });
+
+    alvo.innerHTML = linhas.length
+      ? linhas.join('') + (cacheDetalhe.temMaisSessoes
+        ? '<button type="button" class="btn-gray btn-mais-sessoes" onclick="carregarMaisSessoesDetalhe(this)">Ver mais sessões</button>'
+        : '')
+      : '<p style="color:var(--apagado);">Nenhuma sessão.</p>';
+  }
+
+  function carregarMaisSessoesDetalhe(botao) {
+    if (!jogadorDetalhe) return;
+    botao.disabled = true;
+    botao.textContent = 'Carregando...';
+    renderizarSessoesDetalhe(jogadorDetalhe, resumoPorNome.get(jogadorDetalhe.nome), { maisSessoes: true });
   }
 
   // Últimas 50 movimentações do jogador: buscadas só ao abrir o detalhe.
@@ -948,6 +1146,8 @@
 
     if (res.movs) {
       ultimas = res.movs.slice().sort((a, b) => new Date(b.data) - new Date(a.data)).slice(0, 50);
+    } else if (cacheDetalhe.movs && cacheDetalhe.jogadorId === String(j.id)) {
+      ultimas = cacheDetalhe.movs;
     } else {
       alvo.innerHTML = '<p style="color:var(--apagado);">Carregando...</p>';
       const { data, error } = await client
@@ -963,7 +1163,10 @@
         return;
       }
       ultimas = data || [];
+      if (cacheDetalhe.jogadorId === String(j.id)) cacheDetalhe.movs = ultimas;
     }
+
+    if (abaDetalhe !== 'movs') return;
 
     alvo.innerHTML = ultimas.length
       ? ultimas.map(m => `
