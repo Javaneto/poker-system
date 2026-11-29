@@ -12,6 +12,7 @@
   <script src="js/torneio-extras.js"></script>
   <script src="js/torneio-stats.js"></script>
   <script src="js/torneio-premiacao.js"></script>
+  <script src="js/historico-jogador.js"></script>
 
   <link rel="stylesheet" href="styles.css">
   <link rel="stylesheet" href="cash.css">
@@ -1254,10 +1255,6 @@
 
     <p id="modalPagamentoResumo" class="modal-resumo"></p>
 
-    <div id="campoValorPagarAddon" class="oculto">
-      <input type="number" id="valorPagarAddon" placeholder="Valor a pagar" min="0">
-    </div>
-
     <div class="modal-acoes">
       <button class="btn-gray" onclick="fecharModalPagamento()">
         Cancelar
@@ -1265,10 +1262,6 @@
 
       <button id="btnConfirmarPagamento" class="btn-blue" onclick="confirmarPagamento()">
         Confirmar
-      </button>
-
-      <button id="btnConfirmarEPagarAddon" class="btn-green oculto" onclick="confirmarPagamentoEPagar()">
-        Confirmar e Pagar
       </button>
     </div>
   </div>
@@ -4070,31 +4063,7 @@
       }
     }
 
-    if (valorTipo.tipo === 'Add-on') {
-
-      // Resultado das movimentações em aberto do jogador (cash + torneio,
-      // mesmo cálculo da tabela "Movimentações em Aberto") somado ao add-on.
-      // Resultado negativo = jogador deve ao clube.
-      const movsAbertasJogador = movimentacoes.filter(
-        m => m.jogador === jogador.nome && !m.sessao_finalizada_em
-      );
-
-      const { resultado } = calcularResultado(movsAbertasJogador);
-
-      const totalAPagar = -resultado + Number(valorTipo.valor_total);
-
-      resumo += totalAPagar >= 0
-        ? `\n\nTotal a pagar: ${formatarMoeda(totalAPagar)}`
-        : `\n\nTotal a receber: ${formatarMoeda(Math.abs(totalAPagar))}`;
-    }
-
     document.getElementById('modalPagamentoResumo').textContent = resumo;
-
-    const ehAddon = valorTipo.tipo === 'Add-on';
-
-    document.getElementById('campoValorPagarAddon').classList.toggle('oculto', !ehAddon);
-    document.getElementById('btnConfirmarEPagarAddon').classList.toggle('oculto', !ehAddon);
-    document.getElementById('valorPagarAddon').value = '';
 
     document.getElementById('modalPagamento').classList.add('aberto');
   }
@@ -4166,15 +4135,12 @@
     const { jogador, valorTipo } = pagamentoPendente;
 
     const btn = document.getElementById('btnConfirmarPagamento');
-    const btnPagar = document.getElementById('btnConfirmarEPagarAddon');
 
     btn.classList.add('disabled');
-    btnPagar.classList.add('disabled');
 
     const sucesso = await registrarEntradaPendente();
 
     btn.classList.remove('disabled');
-    btnPagar.classList.remove('disabled');
 
     if (!sucesso) return;
 
@@ -4183,65 +4149,12 @@
     fecharModalPagamento();
 
     carregarDados();
-  }
 
-  async function confirmarPagamentoEPagar() {
-
-    if (!pagamentoPendente) return;
-
-    const valor = parseFloat(document.getElementById('valorPagarAddon').value);
-
-    if (isNaN(valor) || valor <= 0) {
-      await mostrarAlerta('Informe um valor válido para pagar');
-      return;
+    // Depois do add-on, abre o Em Aberto do jogador (js/historico-jogador.js)
+    // para já receber e fazer o fechamento.
+    if (valorTipo.tipo === 'Add-on') {
+      abrirHistoricoJogador(jogador.nome, { aoMudar: () => carregarDados() });
     }
-
-    const { jogador } = pagamentoPendente;
-
-    const btn = document.getElementById('btnConfirmarPagamento');
-    const btnPagar = document.getElementById('btnConfirmarEPagarAddon');
-
-    btn.classList.add('disabled');
-    btnPagar.classList.add('disabled');
-
-    const sucessoEntrada = await registrarEntradaPendente();
-
-    if (!sucessoEntrada) {
-      btn.classList.remove('disabled');
-      btnPagar.classList.remove('disabled');
-      return;
-    }
-
-    const { error: erroPagamento } = await client
-      .from('movimentacoes')
-      .insert([
-        {
-          jogador: jogador.nome,
-          tipo: 'Pagamento',
-          valor,
-          modalidade: 'Cash',
-          pago: false,
-          data: new Date().toISOString(),
-          torneio_id: torneioAtual.id
-        }
-      ]);
-
-    btn.classList.remove('disabled');
-    btnPagar.classList.remove('disabled');
-
-    if (erroPagamento) {
-      await mostrarAlerta('Add-on registrado, mas houve erro ao registrar o pagamento');
-      console.error(erroPagamento);
-      fecharModalPagamento();
-      carregarDados();
-      return;
-    }
-
-    console.log('Add-on + pagamento registrados:', jogador.nome, valor);
-
-    fecharModalPagamento();
-
-    carregarDados();
   }
 
   document.addEventListener('keydown', function(e) {
