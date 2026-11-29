@@ -17,9 +17,16 @@
 
   function lerTemaSalvo() {
     try {
+      // Migra a chave antiga uma única vez e apaga.
+      if (!escopo) {
+        const antiga = localStorage.getItem(CHAVE_ANTIGA);
+        if (antiga !== null) {
+          if (antiga === '1' && !localStorage.getItem(CHAVE)) localStorage.setItem(CHAVE, 'escuro');
+          localStorage.removeItem(CHAVE_ANTIGA);
+        }
+      }
       const salvo = localStorage.getItem(CHAVE);
       if (salvo === 'claro' || salvo === 'escuro') return salvo;
-      if (!escopo && localStorage.getItem(CHAVE_ANTIGA) === '1') return 'escuro';
     } catch (e) { /* navegador sem storage: segue no padrão */ }
     return padrao;
   }
@@ -47,7 +54,6 @@
     definirTema(document.documentElement.dataset.tema === 'escuro' ? 'claro' : 'escuro');
   }
 
-  window.temaAtual = function () { return document.documentElement.dataset.tema; };
   window.definirTema = definirTema;
   window.alternarTema = alternarTema;
 

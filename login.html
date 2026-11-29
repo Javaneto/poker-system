@@ -7,66 +7,90 @@
 
   <script src="js/tema.js"></script>
 
-  <script src="https://unpkg.com/@supabase/supabase-js@2"></script>
-
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
 
-<div class="container" style="max-width:380px;margin-top:100px;">
+<main class="container login-container">
 
-  <div class="card">
-    <h1 style="text-align:center;margin-top:0;margin-bottom:4px;">RPG Poker Club</h1>
-    <p style="text-align:center;color:var(--apagado);margin-top:0;margin-bottom:24px;">Faça login para continuar</p>
+  <form class="card" id="formLogin" novalidate>
+    <h1 class="login-titulo">RPG Poker Club</h1>
+    <p class="login-subtitulo">Faça login para continuar</p>
 
-    <input type="email" id="loginEmail" placeholder="E-mail" autocomplete="username">
-    <input type="password" id="loginSenha" placeholder="Senha" autocomplete="current-password">
+    <label class="rotulo-campo" for="loginEmail">E-mail</label>
+    <input type="email" id="loginEmail" name="email" autocomplete="username" required>
 
-    <p id="loginErro" class="negativo oculto" style="margin-top:-8px;margin-bottom:16px;"></p>
+    <label class="rotulo-campo" for="loginSenha">Senha</label>
+    <input type="password" id="loginSenha" name="senha" autocomplete="current-password" required>
 
-    <button id="btnEntrar" class="btn-dark" style="width:100%;" onclick="confirmarLogin()">
-      Entrar
-    </button>
-  </div>
+    <p id="loginErro" class="negativo oculto login-erro" role="alert"></p>
 
-</div>
+    <button type="submit" id="btnEntrar" class="btn-dark login-botao">Entrar</button>
+  </form>
+
+</main>
+
+<script src="https://unpkg.com/@supabase/supabase-js@2.119.2/dist/umd/supabase.js" integrity="sha384-A97u3Qnt9GZHURO9YJZRe7VQgGUeFzcv6I1oIGnUTxQrCxnpQMwR0/G8F2zt9abZ" crossorigin="anonymous"></script>
+<script src="js/supabase.js"></script>
 
 <script>
 
-  const SUPABASE_URL = 'https://rpohgkhkfzuorngtellg.supabase.co';
-  const SUPABASE_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InJwb2hna2hrZnp1b3JuZ3RlbGxnIiwicm9sZSI6ImFub24iLCJpYXQiOjE3Nzg0NDA1NzcsImV4cCI6MjA5NDAxNjU3N30.ub-kiIOB2pm6o7Z5iv1dPuTE4hKwhmz6PraRgTts-Js';
-
-  const client = window.supabase.createClient(
-    SUPABASE_URL,
-    SUPABASE_KEY
-  );
-
+  // Para onde ir depois do login (?redirect=...).
+  // Só aceita endereços deste mesmo site: bloqueia "javascript:..." (rodaria
+  // código na página e poderia roubar a sessão) e links para sites de fora.
   function obterDestinoRedirecionamento() {
-
-    const params = new URLSearchParams(window.location.search);
-    const destino = params.get('redirect');
-
-    return destino || 'index.html';
+    const bruto = new URLSearchParams(window.location.search).get('redirect');
+    if (!bruto) return 'index.html';
+    try {
+      const url = new URL(bruto, window.location.href);
+      const protocoloOk = url.protocol === 'https:' || url.protocol === 'http:';
+      if (!protocoloOk || url.origin !== window.location.origin) return 'index.html';
+      return url.pathname + url.search + url.hash;
+    } catch (e) {
+      return 'index.html';
+    }
   }
 
   function mostrarErroLogin(mensagem) {
-
     const erroEl = document.getElementById('loginErro');
-
     erroEl.textContent = mensagem;
     erroEl.classList.remove('oculto');
   }
 
+  function mensagemDoErroLogin(error) {
+    const codigo = error.code || '';
+    const texto = String(error.message || '').toLowerCase();
+    if (error.status === 429 || codigo === 'over_request_rate_limit') {
+      return 'Muitas tentativas. Aguarde um minuto e tente de novo.';
+    }
+    if (codigo === 'email_not_confirmed') {
+      return 'Este e-mail ainda não foi confirmado.';
+    }
+    if (error.name === 'AuthRetryableFetchError' || !error.status || texto.includes('fetch')) {
+      return 'Sem conexão com o servidor. Verifique a internet e tente de novo.';
+    }
+    return 'E-mail ou senha incorretos';
+  }
+
   async function verificarSessaoExistente() {
-
-    const { data } = await client.auth.getSession();
-
-    if (data.session) {
-      window.location.href = obterDestinoRedirecionamento();
+    if (!client) return;
+    try {
+      const { data, error } = await client.auth.getSession();
+      if (error) {
+        console.error('Falha ao ler a sessão:', error);
+        return;
+      }
+      if (data.session) window.location.href = obterDestinoRedirecionamento();
+    } catch (e) {
+      console.error('Falha ao ler a sessão:', e);
     }
   }
 
+  let enviandoLogin = false;
+
   async function confirmarLogin() {
+
+    if (enviandoLogin) return;
 
     const email = document.getElementById('loginEmail').value.trim();
     const senha = document.getElementById('loginSenha').value;
@@ -78,37 +102,47 @@
       return;
     }
 
-    const btn = document.getElementById('btnEntrar');
-    btn.classList.add('disabled');
-
-    const { error } = await client.auth.signInWithPassword({
-      email,
-      password: senha
-    });
-
-    btn.classList.remove('disabled');
-
-    if (error) {
-      console.log('Falha no login:', error.message);
-      mostrarErroLogin('E-mail ou senha incorretos');
+    if (!client) {
+      mostrarErroLogin('Não foi possível carregar o sistema. Recarregue a página.');
       return;
     }
 
-    window.location.href = obterDestinoRedirecionamento();
+    const btn = document.getElementById('btnEntrar');
+    enviandoLogin = true;
+    btn.disabled = true;
+    btn.classList.add('disabled');
+
+    try {
+      const { error } = await client.auth.signInWithPassword({ email, password: senha });
+
+      if (error) {
+        console.error('Falha no login:', error);
+        mostrarErroLogin(mensagemDoErroLogin(error));
+        return;
+      }
+
+      window.location.href = obterDestinoRedirecionamento();
+    } catch (e) {
+      console.error('Falha no login:', e);
+      mostrarErroLogin('Sem conexão com o servidor. Verifique a internet e tente de novo.');
+    } finally {
+      enviandoLogin = false;
+      btn.disabled = false;
+      btn.classList.remove('disabled');
+    }
   }
 
-  document.getElementById('loginEmail').addEventListener('keydown', function(e) {
+  // Enter no e-mail vai para a senha; Enter na senha (ou o botão) envia.
+  document.getElementById('loginEmail').addEventListener('keydown', function (e) {
     if (e.key === 'Enter') {
       e.preventDefault();
       document.getElementById('loginSenha').focus();
     }
   });
 
-  document.getElementById('loginSenha').addEventListener('keydown', function(e) {
-    if (e.key === 'Enter') {
-      e.preventDefault();
-      confirmarLogin();
-    }
+  document.getElementById('formLogin').addEventListener('submit', function (e) {
+    e.preventDefault();
+    confirmarLogin();
   });
 
   verificarSessaoExistente();

@@ -1,5 +1,5 @@
 // Menu lateral unificado do RPG Poker Club.
-// Basta incluir <script src="js/menu.js"></script> no <head> da página.
+// Incluir <script src="js/menu.js"></script> logo depois de <body>, antes dos scripts da página.
 // - Desktop: barra fixa à esquerda, recolhível (só ícones). Estado salvo no navegador.
 // - Celular (< 768px) e telas de TV (<body data-menu="overlay">): gaveta aberta pelo botão ☰.
 (function () {
@@ -8,12 +8,10 @@
 
   const ICONES = {
     cash: '<path d="M3 7h18v10H3z"/><circle cx="12" cy="12" r="2.5"/><path d="M6 10v4M18 10v4"/>',
-    diretor: '<circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2.5M9 2h6"/>',
     tv: '<rect x="2" y="4" width="20" height="13" rx="2"/><path d="M8 21h8M12 17v4"/>',
     torneios: '<path d="M8 21h8M12 17v4M7 4h10v5a5 5 0 0 1-10 0z"/><path d="M17 5h3v2a3 3 0 0 1-3 3M7 5H4v2a3 3 0 0 0 3 3"/>',
     jogadores: '<circle cx="9" cy="8" r="3.5"/><path d="M2 20c0-3.5 3-6 7-6s7 2.5 7 6"/><circle cx="17" cy="9" r="2.5"/><path d="M17 14c2.8 0 5 2 5 5"/>',
     ranking: '<path d="M4 20V11M10 20V5M16 20v-6M22 20H2"/>',
-    cadastro: '<circle cx="10" cy="8" r="3.5"/><path d="M3 20c0-3.5 3-6 7-6 1.5 0 2.9.3 4 1M18 14v6M15 17h6"/>',
     config: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>',
     aberto: '<path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h5"/><path d="M14 3l5 5h-5z"/><path d="M8 9h3M8 13h4"/><circle cx="17" cy="17" r="4.5"/><path d="M17 15v2.2l1.4 1"/>',
     relatorio: '<path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/><path d="M8 18v-2M12 18v-4.5M16 18v-7"/>',
@@ -154,7 +152,7 @@
           ITENS.map(i => i.grupo ? '<div class="mnu-grupo">' + i.grupo + '</div>' : montarItem(i)).join('') +
         '</div>' +
         '<div class="mnu-rodape">' +
-          '<button type="button" class="mnu-item" id="mnuSair" title="Sair">' + icone('sair') + '<span class="mnu-rot" id="btnAdmin">Sair</span></button>' +
+          '<button type="button" class="mnu-item" id="mnuSair" title="Sair">' + icone('sair') + '<span class="mnu-rot">Sair</span></button>' +
         '</div>' +
       '</nav>';
 
@@ -211,8 +209,10 @@
   function fecharMenu() { document.body.classList.remove('mnu-aberto'); }
 
   // ---- Botão X de fechar em todos os modais (.modal-box) ----
-  // O X aciona o botão "Fechar"/"Cancelar"/"Voltar"/"OK" do próprio modal, para
-  // manter a limpeza que cada página faz ao fechar; sem ele, só esconde o modal.
+  // O X aciona o botão de fechar do próprio modal, para manter a limpeza que
+  // cada página faz ao fechar; sem ele, só esconde o modal.
+  // Preferência: botão marcado com data-fechar-modal. Sem marca, procura pelo
+  // texto ("Fechar"/"Cancelar"/"Voltar"/"OK"/"Não").
 
   const CSS_MODAL = `
   .modal-box { position: relative; }
@@ -235,8 +235,9 @@
   const TEXTOS_FECHAR = /^(fechar|cancelar|voltar|ok|não|nao)$/i;
 
   function fecharModalPeloX(overlay) {
-    const botoes = Array.from(overlay.querySelectorAll('button:not(.modal-fechar-x)'));
-    const alvo = botoes.reverse().find(b => TEXTOS_FECHAR.test(b.textContent.trim()) || b.textContent.trim() === '×');
+    const botoes = Array.from(overlay.querySelectorAll('button:not(.modal-fechar-x)')).reverse();
+    const alvo = botoes.find(b => b.hasAttribute('data-fechar-modal')) ||
+      botoes.find(b => TEXTOS_FECHAR.test(b.textContent.trim()) || b.textContent.trim() === '×');
     if (alvo) alvo.click();
     else overlay.classList.remove('aberto');
   }
@@ -292,16 +293,26 @@
     overlay.style.zIndex = String(zModalTopo);
   }
 
-  function iniciarPilhaDeModais() {
-    document.querySelectorAll('.modal-overlay.aberto').forEach(trazerModalParaFrente);
-    new MutationObserver(mutacoes => {
-      mutacoes.forEach(m => {
-        const el = m.target;
-        if (!el.classList || !el.classList.contains('modal-overlay')) return;
-        const estavaAberto = /(^|\s)aberto(\s|$)/.test(m.oldValue || '');
-        if (el.classList.contains('aberto') && !estavaAberto) trazerModalParaFrente(el);
-      });
-    }).observe(document.body, { attributes: true, attributeFilter: ['class'], attributeOldValue: true, subtree: true });
+  // Elemento novo que é (ou contém) um modal. getElementsByClassName é uma
+  // consulta ao vivo e barata; evita varrer cada linha de tabela redesenhada.
+  function contemModal(n) {
+    return n.nodeType === 1 && (n.classList.contains('modal-box') || n.getElementsByClassName('modal-box').length > 0);
+  }
+
+  // Um só observador para os dois casos:
+  //   - modal criado depois (Central de Histórico, relatórios do torneio...): ganha o X;
+  //   - modal que acabou de abrir: vai para cima dos outros.
+  function aoMudarDom(mutacoes) {
+    for (const m of mutacoes) {
+      if (m.type === 'childList') {
+        m.addedNodes.forEach(n => { if (contemModal(n)) adicionarXNosModais(n); });
+        continue;
+      }
+      const el = m.target;
+      if (!el.classList.contains('modal-overlay')) continue;
+      const estavaAberto = /(^|\s)aberto(\s|$)/.test(m.oldValue || '');
+      if (el.classList.contains('aberto') && !estavaAberto) trazerModalParaFrente(el);
+    }
   }
 
   function iniciarXNosModais() {
@@ -309,11 +320,11 @@
     estilo.textContent = CSS_MODAL;
     document.head.appendChild(estilo);
     adicionarXNosModais(document);
-    iniciarPilhaDeModais();
-    // Modais criados depois (Central de Histórico, relatórios do torneio...)
-    new MutationObserver(mutacoes => {
-      mutacoes.forEach(m => m.addedNodes.forEach(n => { if (n.nodeType === 1) adicionarXNosModais(n); }));
-    }).observe(document.body, { childList: true, subtree: true });
+    document.querySelectorAll('.modal-overlay.aberto').forEach(trazerModalParaFrente);
+    new MutationObserver(aoMudarDom).observe(document.body, {
+      childList: true, subtree: true,
+      attributes: true, attributeFilter: ['class'], attributeOldValue: true
+    });
   }
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', iniciarXNosModais);
