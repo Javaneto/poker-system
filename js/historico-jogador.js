@@ -315,7 +315,9 @@ function fecharHistoricoJogador() {
 
 // ---------- render ----------
 
-const HJ_ICONE_IMPRIMIR = `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 9V3.8c0-.4.4-.8.8-.8h8.4c.4 0 .8.4.8.8V9"/><rect x="3" y="9" width="18" height="8" rx="2.2"/><path d="M7 14h10v6.2c0 .4-.4.8-.8.8H7.8c-.4 0-.8-.4-.8-.8V14Z"/><path d="M10 17.5h4"/><circle cx="17.5" cy="11.8" r=".9" fill="currentColor" stroke="none"/></svg>`;
+const HJ_ICONE_ENTROU = `<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v14M6 12l6 6 6-6"/></svg>`;
+const HJ_ICONE_SAIU = `<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20V6M6 12l6-6 6 6"/></svg>`;
+const HJ_ICONE_IMPRIMIR = `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 9V3.8c0-.4.4-.8.8-.8h8.4c.4 0 .8.4.8.8V9"/><rect x="3" y="9" width="18" height="8" rx="2.2"/><path d="M7 14h10v6.2c0 .4-.4.8-.8.8H7.8c-.4 0-.8-.4-.8-.8V14Z"/><path d="M10 17.5h4"/><circle cx="17.5" cy="11.8" r=".9" fill="currentColor" stroke="none"/></svg>`;
 
 function hjHtmlLinhaMov(mov, { comTorneio = false } = {}) {
 
@@ -347,7 +349,10 @@ function hjRenderizarColuna(movs, prefixo, comTorneio) {
   const calc = calcularResultadoMovimentacoes(movs);
 
   document.getElementById(`hjCol${prefixo}Total`).innerHTML = movs.length ? hjHtmlValor(calc.resultado) : '';
-  document.getElementById(`hjCol${prefixo}Sub`).textContent = movs.length ? `Entrou ${formatarMoeda(calc.entrada)} · Saiu ${formatarMoeda(calc.saida)}` : '';
+  document.getElementById(`hjCol${prefixo}Sub`).innerHTML = movs.length
+    ? `<span class="hj-fluxo entrou" title="Entrou" aria-label="Entrou ${formatarMoeda(calc.entrada)}">${HJ_ICONE_ENTROU}${formatarMoeda(calc.entrada)}</span>`
+      + `<span class="hj-fluxo saiu" title="Saiu" aria-label="Saiu ${formatarMoeda(calc.saida)}">${HJ_ICONE_SAIU}${formatarMoeda(calc.saida)}</span>`
+    : '';
   document.getElementById(`hjCol${prefixo}`).innerHTML = movs.length
     ? movs.map(m => hjHtmlLinhaMov(m, { comTorneio })).join('')
     : '<p class="hj-vazio">Nada em aberto.</p>';
