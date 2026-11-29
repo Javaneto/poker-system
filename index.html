@@ -68,7 +68,7 @@
     <input type="text" id="novaMesaObs" maxlength="200" autocomplete="off" placeholder="Ex.: NL 1/2">
 
     <div class="modal-acoes" style="margin-top:8px;">
-      <button class="btn-gray" onclick="fecharModalNovaMesa()">Cancelar</button>
+      <button class="btn-gray" data-fechar-modal onclick="fecharModalNovaMesa()">Cancelar</button>
       <button id="btnCriarMesa" class="btn-red" style="flex:1;" onclick="criarMesa()">Abrir mesa</button>
     </div>
   </div>
@@ -79,7 +79,7 @@
     <h2>Aviso</h2>
     <p id="alertaMensagem" class="modal-resumo"></p>
     <div class="modal-acoes">
-      <button class="btn-dark" style="flex:1;" onclick="confirmarAlerta()">OK</button>
+      <button class="btn-dark" style="flex:1;" data-fechar-modal onclick="confirmarAlerta()">OK</button>
     </div>
   </div>
 </div>
@@ -90,32 +90,14 @@
   const ICONE_MESA = '<svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7h18v10H3z"/><circle cx="12" cy="12" r="2.5"/><path d="M6 10v4M18 10v4"/></svg>';
 
   let mesas = [];
-  let assentos = [];
-  let movsMesas = [];
+  let sentadosPorMesa = new Map();   // mesa_id → nº de jogadores sentados
+  let totaisPorMesa = new Map();     // mesa_id → { compras, devolucoes }
   let filtroStatus = 'ativo';
   let adminLiberado = false;
-  let tabelasFaltando = false;
+  let erroCarga = false;
+  let criandoMesa = false;
 
-  function escapeHtml(valor) {
-    return String(valor ?? '').replace(/[&<>"']/g, (c) => ({
-      '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
-    }[c]));
-  }
-
-  let _resolveAlerta = null;
-
-  function mostrarAlerta(mensagem) {
-    return new Promise(resolve => {
-      document.getElementById('alertaMensagem').textContent = mensagem;
-      document.getElementById('modalAlerta').classList.add('aberto');
-      _resolveAlerta = resolve;
-    });
-  }
-
-  function confirmarAlerta() {
-    document.getElementById('modalAlerta').classList.remove('aberto');
-    if (_resolveAlerta) { const r = _resolveAlerta; _resolveAlerta = null; r(); }
-  }
+  // escapeHtml e mostrarAlerta: js/comum.js.
 
   // ---------- dados ----------
 
@@ -125,32 +107,70 @@
 
   async function carregarDadosAgora() {
 
-    const { data: mesasDB, error } = await client
-      .from('cash_mesas')
-      .select('*')
-      .order('iniciado_em', { ascending: false });
+    try {
+      const [mesasDB, sentadosDB, totais] = await Promise.all([
+        buscarTodas(() => client
+          .from('cash_mesas')
+          .select('*')
+          .order('iniciado_em', { ascending: false })
+          .order('id', { ascending: true })),
+        // Só quem está sentado agora (a tabela guarda todo mundo que já sentou).
+        buscarTodas(() => client
+          .from('cash_mesa_jogadores')
+          .select('id,mesa_id')
+          .is('levantou_em', null)
+          .order('id', { ascending: true })),
+        buscarTotaisMesas()
+      ]);
 
-    if (error) {
-      console.error(error);
-      tabelasFaltando = /cash_mesas/.test(error.message || '');
-      mesas = [];
-      renderizar(error);
-      return;
+      mesas = mesasDB;
+      sentadosPorMesa = new Map();
+      sentadosDB.forEach(a => sentadosPorMesa.set(a.mesa_id, (sentadosPorMesa.get(a.mesa_id) || 0) + 1));
+      totaisPorMesa = totais;
+      erroCarga = false;
+    } catch (erro) {
+      console.error(erro);
+      erroCarga = true;
+      renderizar();
+      throw erro;   // executarSerial mostra "Erro ao atualizar"
     }
 
-    tabelasFaltando = false;
-    mesas = mesasDB || [];
+    renderizar();
+  }
 
-    const { data: assentosDB } = await client.from('cash_mesa_jogadores').select('mesa_id,levantou_em');
-    assentos = assentosDB || [];
+  // Compras e devoluções de cada mesa, somadas pelo banco (visão
+  // cash_mesas_totais, sql/024). Sem a visão: soma aqui, em centavos.
+  async function buscarTotaisMesas() {
 
-    movsMesas = await buscarTodas(() => client
+    const totais = new Map();
+
+    try {
+      const linhas = await buscarTodas(() => client
+        .from('cash_mesas_totais')
+        .select('mesa_id,compras,devolucoes')
+        .order('mesa_id', { ascending: true }));
+      linhas.forEach(l => totais.set(l.mesa_id, { compras: Number(l.compras), devolucoes: Number(l.devolucoes) }));
+      return totais;
+    } catch (erro) {
+      if (!['PGRST205', '42P01'].includes(erro?.code)) throw erro;
+    }
+
+    const movs = await buscarTodas(() => client
       .from('movimentacoes')
       .select('id,mesa_id,tipo,valor')
       .not('mesa_id', 'is', null)
       .order('id', { ascending: true }));
 
-    renderizar();
+    const centavosPorMesa = new Map();
+    movs.forEach(m => {
+      const t = centavosPorMesa.get(m.mesa_id) || { compras: 0, devolucoes: 0 };
+      if (m.tipo === 'Entrada') t.compras += paraCentavos(m.valor);
+      if (m.tipo === 'Saída') t.devolucoes += paraCentavos(m.valor);
+      centavosPorMesa.set(m.mesa_id, t);
+    });
+    centavosPorMesa.forEach((t, id) => totais.set(id, { compras: deCentavos(t.compras), devolucoes: deCentavos(t.devolucoes) }));
+
+    return totais;
   }
 
   // ---------- lista ----------
@@ -180,19 +200,14 @@
 
   let paginacaoMesas = null;
 
-  function renderizar(erro) {
+  function renderizar() {
 
     const lista = document.getElementById('listaMesas');
 
     if (!paginacaoMesas) paginacaoMesas = criarPaginacaoCards({ grid: lista, aoMudar: () => renderizar() });
     paginacaoMesas.esconder();
 
-    if (tabelasFaltando) {
-      mostrarListaVazia(lista, 'As mesas de Cash Game ainda não foram ativadas. Rode o arquivo <strong>sql/008_cash_mesas.sql</strong> no Supabase.');
-      return;
-    }
-
-    if (erro) {
+    if (erroCarga) {
       mostrarListaVazia(lista, 'Não foi possível carregar as mesas. Tente atualizar a página.');
       return;
     }
@@ -212,10 +227,8 @@
     lista.innerHTML = paginacaoMesas.fatiar(filtradas).map(mesa => {
 
       const encerrada = mesa.status === 'encerrado';
-      const sentados = assentos.filter(a => a.mesa_id === mesa.id && !a.levantou_em).length;
-      const movs = movsMesas.filter(m => m.mesa_id === mesa.id);
-      const compras = movs.filter(m => m.tipo === 'Entrada').reduce((s, m) => s + Number(m.valor || 0), 0);
-      const devolucoes = movs.filter(m => m.tipo === 'Saída').reduce((s, m) => s + Number(m.valor || 0), 0);
+      const sentados = sentadosPorMesa.get(mesa.id) || 0;
+      const { compras, devolucoes } = totaisPorMesa.get(mesa.id) || { compras: 0, devolucoes: 0 };
 
       return `
         <a class="cg-mesa-card" href="cash-mesa.html?id=${encodeURIComponent(mesa.id)}">
@@ -241,11 +254,6 @@
 
     if (!adminLiberado) return;
 
-    if (tabelasFaltando) {
-      mostrarAlerta('Rode o arquivo sql/008_cash_mesas.sql no Supabase antes de abrir mesas.');
-      return;
-    }
-
     const usados = new Set(mesas.map(m => m.nome.toLowerCase()));
     let n = 1;
     while (usados.has(`mesa ${n}`)) n++;
@@ -263,6 +271,9 @@
 
   async function criarMesa() {
 
+    // Enter repetido ou duplo clique: uma mesa só.
+    if (criandoMesa) return;
+
     const nome = document.getElementById('novaMesaNome').value.trim().replace(/\s+/g, ' ');
     const observacao = document.getElementById('novaMesaObs').value.trim();
 
@@ -272,21 +283,33 @@
     }
 
     const btn = document.getElementById('btnCriarMesa');
+    criandoMesa = true;
+    btn.disabled = true;
     btn.classList.add('disabled');
 
-    const { data, error } = await client
-      .from('cash_mesas')
-      .insert([{ nome, observacao: observacao || null }])
-      .select()
-      .single();
+    let resposta;
+    try {
+      resposta = await client
+        .from('cash_mesas')
+        .insert([{ nome, observacao: observacao || null }])
+        .select()
+        .single();
+    } catch (erro) {
+      resposta = { error: erro };
+    }
 
-    btn.classList.remove('disabled');
+    const { data, error } = resposta;
 
     if (error) {
+      criandoMesa = false;
+      btn.disabled = false;
+      btn.classList.remove('disabled');
       console.error(error);
       await mostrarAlerta('Erro ao abrir a mesa. Tente de novo.');
       return;
     }
+
+    // Continua travado até a página da mesa abrir.
 
     location.href = `cash-mesa.html?id=${encodeURIComponent(data.id)}`;
   }

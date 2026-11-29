@@ -201,15 +201,15 @@
 
         <div class="cg-fechamento">
           <div>
-            <h3 style="font-size:15px;">Fichas na Mesa</h3>
+            <h3 class="cg-caixa-titulo">Fichas na Mesa</h3>
             <div class="cg-caixa" id="caixaFichas"></div>
 
-            <h3 style="font-size:15px;margin-top:18px;">Acerto Financeiro</h3>
+            <h3 class="cg-caixa-titulo">Acerto Financeiro</h3>
             <div class="cg-caixa" id="caixaAcerto"></div>
           </div>
 
           <div>
-            <h3 style="font-size:15px;">Status</h3>
+            <h3 class="cg-caixa-titulo">Status</h3>
             <div class="cg-caixa" id="caixaStatus"></div>
           </div>
         </div>
@@ -271,7 +271,7 @@
     </div>
 
     <div class="modal-acoes" id="acoesBusca">
-      <button type="button" class="btn-gray" onclick="fecharModal('modalAdicionar')">Cancelar</button>
+      <button type="button" class="btn-gray" data-fechar-modal onclick="fecharModal('modalAdicionar')">Cancelar</button>
     </div>
   </div>
 </div>
@@ -294,7 +294,7 @@
     <textarea id="compraObs" rows="2" maxlength="300" style="resize:vertical;"></textarea>
 
     <div class="modal-acoes">
-      <button type="button" class="btn-gray" onclick="fecharModal('modalCompra')">Cancelar</button>
+      <button type="button" class="btn-gray" data-fechar-modal onclick="fecharModal('modalCompra')">Cancelar</button>
       <button type="button" id="btnConfirmarCompra" class="btn-blue" style="flex:1;" onclick="confirmarCompra()">Confirmar</button>
     </div>
   </div>
@@ -318,7 +318,7 @@
     <textarea id="devolucaoObs" rows="2" maxlength="300" style="resize:vertical;"></textarea>
 
     <div class="modal-acoes">
-      <button type="button" class="btn-gray" onclick="fecharModal('modalDevolucao')">Cancelar</button>
+      <button type="button" class="btn-gray" data-fechar-modal onclick="fecharModal('modalDevolucao')">Cancelar</button>
       <button type="button" id="btnConfirmarDevolucao" class="btn-green" style="flex:1;" onclick="confirmarDevolucao()">Registrar devolução</button>
     </div>
   </div>
@@ -343,7 +343,7 @@
     <input type="text" id="recolhimentoObs" maxlength="200" autocomplete="off">
 
     <div class="modal-acoes">
-      <button type="button" class="btn-gray" onclick="fecharModal('modalRecolhimento')">Cancelar</button>
+      <button type="button" class="btn-gray" data-fechar-modal onclick="fecharModal('modalRecolhimento')">Cancelar</button>
       <button type="button" id="btnConfirmarRecolhimento" class="btn-blue" style="flex:1;" onclick="registrarRecolhimento()">Registrar</button>
     </div>
   </div>
@@ -354,7 +354,7 @@
     <h2>Aviso</h2>
     <p id="alertaMensagem" class="modal-resumo"></p>
     <div class="modal-acoes">
-      <button class="btn-dark" style="flex:1;" onclick="confirmarAlerta()">OK</button>
+      <button class="btn-dark" style="flex:1;" data-fechar-modal onclick="confirmarAlerta()">OK</button>
     </div>
   </div>
 </div>
@@ -364,14 +364,16 @@
     <h2>Confirmar</h2>
     <p id="confirmMensagem" class="modal-resumo"></p>
     <div class="modal-acoes">
-      <button class="btn-gray" onclick="responderConfirm(false)">Cancelar</button>
+      <button class="btn-gray" data-fechar-modal onclick="responderConfirm(false)">Cancelar</button>
       <button class="btn-dark" onclick="responderConfirm(true)">Confirmar</button>
     </div>
   </div>
 </div>
 
 <script>
-  const mesaId = new URLSearchParams(location.search).get('id');
+  // Só aceita um id no formato do banco (uuid); qualquer outra coisa = sem mesa.
+  const mesaId = (id => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id || '') ? id : null)(
+    new URLSearchParams(location.search).get('id'));
   const ABAS = ['registros', 'financeiro', 'fechamento', 'historico'];
   const ROTULO_RECOLHIMENTO = { rake: 'Rake', caixinha: 'Caixinha', jackpot: 'Jackpot' };
   const CHAVE_VALORES_OCULTOS = 'cashValoresOcultos';
@@ -400,21 +402,28 @@
 
   try { valoresOcultos = localStorage.getItem(CHAVE_VALORES_OCULTOS) === '1'; } catch (e) { /* sem armazenamento: começa visível */ }
 
-  let compraContexto = null;     // { modo: 'sentar' | 'compra' | 'voltar', jogador }
+  // chave: gerada ao abrir o modal. Tentar de novo depois de um erro usa a
+  // mesma chave, então o banco não grava duas vezes (sql/024).
+  let compraContexto = null;     // { modo: 'sentar' | 'compra' | 'voltar', jogador, chave }
   let compraPago = false;
-  let devolucaoContexto = null;  // { jogador }
+  let devolucaoContexto = null;  // { jogador, chave }
   let devolucaoLevantar = true;
+  let recolhimentoChave = null;
   let sugestoesBusca = [];
   let indiceBusca = 0;
+
+  // Uma gravação de cada vez: Enter repetido, duplo clique ou o teclado num
+  // botão travado não gravam de novo enquanto a primeira não termina.
+  let gravando = false;
 
   // ---------------------------------------------------------------------------
   // Utilidades
   // ---------------------------------------------------------------------------
 
-  function escapeHtml(valor) {
-    return String(valor ?? '').replace(/[&<>"']/g, (c) => ({
-      '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
-    }[c]));
+  // disabled de verdade (bloqueia também o teclado) + a aparência de travado.
+  function travarBotao(btn, travar) {
+    btn.disabled = travar;
+    btn.classList.toggle('disabled', travar);
   }
 
   // Centavos inteiros (js/comum.js: arredonda meio centavo como o banco).
@@ -441,10 +450,35 @@
     if (mesa) renderizarTudo();
   }
 
+  // Valor digitado em reais, arredondado ao centavo como o banco (1,005 → 1,01).
+  // Campo vazio = null. Texto que o navegador não entendeu (ex.: "10,5" em
+  // alguns navegadores) = NaN: o campo parece preenchido, mas chega vazio.
   function lerValor(id) {
-    const texto = String(document.getElementById(id).value || '').replace(',', '.');
+    const campo = document.getElementById(id);
+    if (campo.validity?.badInput) return NaN;
+    const texto = String(campo.value || '').trim().replace(',', '.');
+    if (texto === '') return null;
     const valor = Number(texto);
-    return Number.isFinite(valor) ? Math.round(valor * 100) / 100 : NaN;
+    return Number.isFinite(valor) ? reais(centavos(valor)) : NaN;
+  }
+
+  // Aviso de erro ao gravar: recusa do banco, queda de rede ou a mensagem padrão.
+  function mensagemErroGravar(error, padrao) {
+    if (erroDeRede(error)) {
+      return 'Sem resposta do servidor. Não dá para saber se foi gravado. Quando a internet voltar, toque no botão de novo: não grava duas vezes.';
+    }
+    return mensagemErroBanco(error, padrao);
+  }
+
+  // Grava com a chave da operação. Banco sem a coluna (sql/023 e 024 não
+  // rodados): grava sem ela. Chave repetida: a tentativa anterior já gravou.
+  async function inserirComChave(tabela, registro, chave) {
+    let { error } = await client.from(tabela).insert([{ ...registro, chave_operacao: chave }]);
+    if (['PGRST204', '42703'].includes(error?.code)) {
+      ({ error } = await client.from(tabela).insert([registro]));
+    }
+    if (error?.code === '23505' && /chave_operacao/.test(error.message || '')) return null;
+    return error;
   }
 
   function hora(valor) {
@@ -462,34 +496,7 @@
     return mesa?.status === 'encerrado';
   }
 
-  let _resolveAlerta = null;
-  let _resolveConfirm = null;
-
-  function mostrarAlerta(mensagem) {
-    return new Promise(resolve => {
-      document.getElementById('alertaMensagem').textContent = mensagem;
-      document.getElementById('modalAlerta').classList.add('aberto');
-      _resolveAlerta = resolve;
-    });
-  }
-
-  function confirmarAlerta() {
-    document.getElementById('modalAlerta').classList.remove('aberto');
-    if (_resolveAlerta) { const r = _resolveAlerta; _resolveAlerta = null; r(); }
-  }
-
-  function mostrarConfirm(mensagem) {
-    return new Promise(resolve => {
-      document.getElementById('confirmMensagem').textContent = mensagem;
-      document.getElementById('modalConfirm').classList.add('aberto');
-      _resolveConfirm = resolve;
-    });
-  }
-
-  function responderConfirm(valor) {
-    document.getElementById('modalConfirm').classList.remove('aberto');
-    if (_resolveConfirm) { const r = _resolveConfirm; _resolveConfirm = null; r(valor); }
-  }
+  // escapeHtml, mostrarAlerta e mostrarConfirm: js/comum.js.
 
   function abrirModal(id) {
     document.getElementById(id).classList.add('aberto');
@@ -544,7 +551,6 @@
 
   function trocarAba(aba) {
 
-    if (aba === 'rake' || aba === 'caixinha') aba = 'financeiro';
     if (!ABAS.includes(aba)) aba = 'registros';
     abaAtual = aba;
 
@@ -594,11 +600,7 @@
 
     if (erroMesa) {
       console.error(erroMesa);
-      if (/cash_mesas/.test(erroMesa.message || '')) {
-        mostrarAvisoMesa('<p>As mesas de Cash Game ainda não foram ativadas. Rode o arquivo <strong>sql/008_cash_mesas.sql</strong> no Supabase.</p>');
-      } else {
-        mostrarAvisoMesa('<p>Não foi possível carregar a mesa. Tente atualizar a página.</p>');
-      }
+      mostrarAvisoMesa('<p>Não foi possível carregar a mesa. Tente atualizar a página.</p>');
       return;
     }
 
@@ -628,7 +630,9 @@
     if (resJogadores) jogadores = (resJogadores.data || []).sort((a, b) => a.nome.localeCompare(b.nome));
     assentos = resAssentos.data || [];
     recolhimentos = resRecolhimentos.data || [];
-    if (resDealers) dealersConhecidos = Array.from(new Set((resDealers.data || []).map(r => r.dealer).filter(Boolean)));
+    // Sugestões de dealer são opcionais: se falhar, fica a lista anterior.
+    if (resDealers?.error) console.error(resDealers.error);
+    else if (resDealers) dealersConhecidos = Array.from(new Set((resDealers.data || []).map(r => r.dealer).filter(Boolean)));
 
     movs = await buscarTodas(() => client
       .from('movimentacoes')
@@ -782,7 +786,7 @@
         </div>
       `).join('');
 
-    const zerado = Math.abs(t.fichas) < 0.005;
+    const zerado = centavos(t.fichas) === 0;
     const linha = (rotulo, valor, classe, sinal) =>
       `<div class="cg-fin-mov ${classe}"><span>${rotulo}</span><strong>${sinal} ${moeda(valor)}</strong></div>`;
 
@@ -818,7 +822,7 @@
       linhaValor('Rake:', t.rake) +
       linhaValor('Caixinha:', t.caixinha) +
       linhaValor('Jackpot:', t.jackpot) +
-      linhaValor('Fichas ainda na mesa:', t.fichas, Math.abs(t.fichas) < 0.005 ? '' : 'negativo', 'total');
+      linhaValor('Fichas ainda na mesa:', t.fichas, centavos(t.fichas) === 0 ? '' : 'negativo', 'total');
 
     // Resultado de cada jogador na mesa: devoluções − compras.
     const nomes = Array.from(new Set(movs.map(m => m.jogador)));
@@ -833,13 +837,13 @@
     // só com as movimentações desta mesa ainda não finalizadas.
     const pendentesComSaldo = nomes.filter(nome => {
       const abertas = movs.filter(m => m.jogador === nome && !m.sessao_finalizada_em);
-      return abertas.length > 0 && Math.abs(calcularResultadoMovimentacoes(abertas).resultado) >= 0.005;
+      return abertas.length > 0 && centavos(calcularResultadoMovimentacoes(abertas).resultado) !== 0;
     }).length;
 
     let conferencia;
     if (naMesa.length > 0) {
       conferencia = `<div class="cg-conferencia alerta">Ainda há ${naMesa.length} jogador(es) sentado(s). Registre as devoluções e levante todos para conferir.</div>`;
-    } else if (Math.abs(diferenca) < 0.005) {
+    } else if (centavos(diferenca) === 0) {
       conferencia = '<div class="cg-conferencia ok">Conferido: o saldo final bate com o rake + caixinha + jackpot.</div>';
     } else if (diferenca > 0) {
       conferencia = `<div class="cg-conferencia alerta">Faltam ${moeda(diferenca)} em fichas: registre o que falta de devolução, rake, caixinha ou jackpot.</div>`;
@@ -907,8 +911,8 @@
 
     tabela.innerHTML = linhas.map(l => `
       <tr>
-        <td style="white-space:nowrap;">${formatarDataHora(l.data)}</td>
-        <td><span class="cg-badge ${l.tipo}">${escapeHtml(l.rotulo)}</span>${l.pago ? ' <span class="cg-badge pago">Pago</span>' : ''}</td>
+        <td>${formatarDataHora(l.data)}</td>
+        <td><span class="cg-badge ${escapeHtml(l.tipo)}">${escapeHtml(l.rotulo)}</span>${l.pago ? ' <span class="cg-badge pago">Pago</span>' : ''}</td>
         <td>${escapeHtml(l.quem)}</td>
         <td class="num">${moeda(l.valor)}</td>
         <td class="cg-obs">${escapeHtml(l.observacao || '')}</td>
@@ -929,8 +933,13 @@
 
     if (botao.dataset.acao === 'compra') abrirModalCompra('compra', jogador);
     if (botao.dataset.acao === 'voltar') abrirModalCompra('voltar', jogador);
-    if (botao.dataset.acao === 'devolver') abrirModalDevolucao(jogador, true, false);
-    if (botao.dataset.acao === 'em-aberto') abrirHistoricoJogador(jogador, { aoMudar: () => carregarDados() });
+    if (botao.dataset.acao === 'devolver') abrirModalDevolucao(jogador);
+    if (botao.dataset.acao === 'em-aberto') {
+      Promise.resolve(abrirHistoricoJogador(jogador, { aoMudar: () => carregarDados() })).catch(erro => {
+        console.error(erro);
+        mostrarAlerta('Não foi possível abrir o Em Aberto deste jogador. Tente de novo.');
+      });
+    }
     if (botao.dataset.acao === 'desfazer-recolhimento') desfazerRecolhimento(botao.dataset.id);
   });
 
@@ -989,7 +998,7 @@
 
     lista.innerHTML =
       (sugestoesBusca.length === 0
-        ? `<div class="cg-busca-vazio">${termo ? 'Nenhum jogador encontrado.' : 'Nenhum jogador disponível.'}</div>`
+        ? '<div class="cg-busca-vazio">Nenhum jogador encontrado.</div>'
         : sugestoesBusca.map((j, i) => `
             <button type="button" class="cg-busca-item${i === 0 ? ' destacado' : ''}" data-indice="${i}">
               ${escapeHtml(j.nome)}
@@ -1054,20 +1063,33 @@
       return;
     }
 
+    if (gravando) return;
+
     const btn = document.getElementById('btnCadastrarSentar');
-    btn.classList.add('disabled');
+    gravando = true;
+    travarBotao(btn, true);
 
-    const { data, error } = await client
-      .from('jogadores')
-      .insert([{ nome, telefone, cpf: '' }])
-      .select('id,nome,apelido,cpf,telefone,ativo')
-      .single();
+    let resposta;
+    try {
+      resposta = await client
+        .from('jogadores')
+        .insert([{ nome, telefone, cpf: '' }])
+        .select('id,nome,apelido,cpf,telefone,ativo')
+        .single();
+    } finally {
+      gravando = false;
+      travarBotao(btn, false);
+    }
 
-    btn.classList.remove('disabled');
+    const { data, error } = resposta;
 
     if (error) {
       console.error(error);
-      await mostrarAlerta('Erro ao cadastrar jogador. Tente de novo.');
+      // Nome único no banco (sql/013): cadastrado agora em outro aparelho.
+      await mostrarAlerta(error.code === '23505'
+        ? `Já existe um jogador chamado ${nome}. Busque pelo nome para sentar.`
+        : 'Erro ao cadastrar jogador. Tente de novo.');
+      if (error.code === '23505') await carregarDados();
       return;
     }
 
@@ -1085,7 +1107,7 @@
 
     if (!adminLiberado || mesaEncerrada()) return;
 
-    compraContexto = { modo, jogador: nomeJogador };
+    compraContexto = { modo, jogador: nomeJogador, chave: gerarChaveOperacao() };
 
     const v = valoresJogador(nomeJogador);
     const titulos = { sentar: 'Sentar', compra: 'Compra', voltar: 'Voltar à mesa' };
@@ -1119,55 +1141,89 @@
     document.getElementById('btnCompraPago').classList.toggle('ativo', pago);
   }
 
+  // Senta (ou volta) e grava a compra numa transação só (sql/024).
+  async function gravarCompra({ modo, jogador, valor, pago, observacao, chave }) {
+
+    const { error } = await client.rpc('registrar_compra_cash', {
+      p_mesa_id: mesaId,
+      p_jogador: jogador,
+      p_valor: valor,
+      p_pago: pago,
+      p_observacao: observacao,
+      p_sentar: modo !== 'compra',
+      p_chave: chave
+    });
+
+    if (!funcaoAusente(error)) return error;
+
+    // sql/024 ainda não rodado: jeito antigo, em dois passos.
+    if (modo !== 'compra') {
+      const assento = { mesa_id: mesaId, jogador, levantou_em: null };
+      if (modo === 'voltar') assento.sentou_em = new Date().toISOString();
+      const { error: erroAssento } = await client
+        .from('cash_mesa_jogadores')
+        .upsert([assento], { onConflict: 'mesa_id,jogador' });
+      if (erroAssento) return erroAssento;
+    }
+
+    return inserirComChave('movimentacoes', {
+      jogador,
+      tipo: 'Entrada',
+      valor,
+      modalidade: 'Cash',
+      pago,
+      observacao: observacao || null,
+      mesa_id: mesaId
+    }, chave);
+  }
+
+  // Depois de uma recusa: recarrega e fecha o modal se a mesa foi encerrada
+  // em outro aparelho (o modal aberto não deixa lançar nela).
+  async function aposErroGravar(error, padrao, idModal) {
+    console.error(error);
+    await mostrarAlerta(mensagemErroGravar(error, padrao));
+    await carregarDados();
+    if (mesaEncerrada()) fecharModal(idModal);
+  }
+
   async function confirmarCompra() {
 
-    if (!compraContexto) return;
+    if (!compraContexto || gravando) return;
 
-    const { modo, jogador } = compraContexto;
+    if (mesaEncerrada()) {
+      fecharModal('modalCompra');
+      await mostrarAlerta(MENSAGENS_ERRO_BANCO.MESA_ENCERRADA);
+      return;
+    }
+
+    const contexto = compraContexto;
     const valor = lerValor('compraValor');
     const observacao = document.getElementById('compraObs').value.trim();
 
     if (!(valor > 0)) {
-      await mostrarAlerta('Informe o valor da compra');
+      await mostrarAlerta(Number.isNaN(valor) ? 'Valor inválido. Use só números, com vírgula ou ponto para os centavos.' : 'Informe o valor da compra');
       return;
     }
 
     const btn = document.getElementById('btnConfirmarCompra');
-    btn.classList.add('disabled');
+    gravando = true;
+    travarBotao(btn, true);
 
+    let error;
     try {
-
-      if (modo !== 'compra') {
-        // Senta (ou volta para a mesa): uma linha por jogador e mesa.
-        const { error: erroAssento } = await client
-          .from('cash_mesa_jogadores')
-          .upsert([{ mesa_id: mesaId, jogador, levantou_em: null }], { onConflict: 'mesa_id,jogador' });
-
-        if (erroAssento) throw erroAssento;
-      }
-
-      const { error } = await client.from('movimentacoes').insert([{
-        jogador,
-        tipo: 'Entrada',
-        valor,
-        modalidade: 'Cash',
-        pago: compraPago,
-        observacao: observacao || null,
-        data: new Date().toISOString(),
-        mesa_id: mesaId
-      }]);
-
-      if (error) throw error;
-
+      error = await gravarCompra({ ...contexto, valor, pago: compraPago, observacao });
     } catch (erro) {
-      console.error(erro);
-      btn.classList.remove('disabled');
-      await mostrarAlerta('Erro ao registrar a compra. Tente de novo.');
-      await carregarDados();
+      error = erro;
+    } finally {
+      gravando = false;
+      travarBotao(btn, false);
+    }
+
+    if (error) {
+      await aposErroGravar(error, 'Erro ao registrar a compra. Tente de novo.', 'modalCompra');
       return;
     }
 
-    btn.classList.remove('disabled');
     compraContexto = null;
     fecharModal('modalCompra');
 
@@ -1182,23 +1238,23 @@
   // Devolução / levantar
   // ---------------------------------------------------------------------------
 
-  function abrirModalDevolucao(nomeJogador, levantar, focarLevantar) {
+  function abrirModalDevolucao(nomeJogador) {
 
     if (!adminLiberado || mesaEncerrada()) return;
 
-    devolucaoContexto = { jogador: nomeJogador };
+    devolucaoContexto = { jogador: nomeJogador, chave: gerarChaveOperacao() };
 
     const v = valoresJogador(nomeJogador);
     const t = totaisMesa();
 
-    document.getElementById('devolucaoTitulo').textContent = `${focarLevantar ? 'Levantar' : 'Devolução'} · ${nomeJogador}`;
+    document.getElementById('devolucaoTitulo').textContent = `Devolução · ${nomeJogador}`;
     document.getElementById('devolucaoInfo').innerHTML =
       `Fichas na mesa: <strong>${formatarMoeda(t.fichas)}</strong><br>` +
       `${escapeHtml(nomeJogador)} comprou <strong>${formatarMoeda(v.compras)}</strong> · devolveu <strong>${formatarMoeda(v.devolucoes)}</strong>`;
 
     document.getElementById('devolucaoValor').value = '';
     document.getElementById('devolucaoObs').value = '';
-    selecionarLevantar(levantar);
+    selecionarLevantar(true);
 
     abrirModal('modalDevolucao');
 
@@ -1211,18 +1267,64 @@
     document.getElementById('btnDevolucaoLevanta').classList.toggle('ativo', levantar);
   }
 
+  // Grava a devolução e levanta numa transação só (sql/024).
+  async function gravarDevolucao({ jogador, chave, valor, levantar, observacao }) {
+
+    const { error } = await client.rpc('registrar_devolucao_cash', {
+      p_mesa_id: mesaId,
+      p_jogador: jogador,
+      p_valor: valor,
+      p_levantar: levantar,
+      p_observacao: observacao,
+      p_chave: chave
+    });
+
+    if (!funcaoAusente(error)) return error;
+
+    // sql/024 ainda não rodado: jeito antigo, em dois passos.
+    if (valor > 0) {
+      const erroSaida = await inserirComChave('movimentacoes', {
+        jogador,
+        tipo: 'Saída',
+        valor,
+        modalidade: 'Cash',
+        observacao: observacao || null,
+        mesa_id: mesaId
+      }, chave);
+      if (erroSaida) return erroSaida;
+    }
+
+    if (levantar) {
+      const { error: erroLevantar } = await client
+        .from('cash_mesa_jogadores')
+        .update({ levantou_em: new Date().toISOString() })
+        .eq('mesa_id', mesaId)
+        .eq('jogador', jogador);
+      if (erroLevantar) return erroLevantar;
+    }
+
+    return null;
+  }
+
   async function confirmarDevolucao() {
 
-    if (!devolucaoContexto) return;
+    if (!devolucaoContexto || gravando) return;
 
-    const { jogador } = devolucaoContexto;
-    const texto = document.getElementById('devolucaoValor').value;
-    const valor = texto === '' ? 0 : lerValor('devolucaoValor');
+    if (mesaEncerrada()) {
+      fecharModal('modalDevolucao');
+      await mostrarAlerta(MENSAGENS_ERRO_BANCO.MESA_ENCERRADA);
+      return;
+    }
+
+    const contexto = devolucaoContexto;
+    const { jogador } = contexto;
+    const lido = lerValor('devolucaoValor');
+    const valor = lido === null ? 0 : lido;
     const observacao = document.getElementById('devolucaoObs').value.trim();
     const t = totaisMesa();
 
     if (!Number.isFinite(valor) || valor < 0) {
-      await mostrarAlerta('Informe um valor válido');
+      await mostrarAlerta('Valor inválido. Use só números, com vírgula ou ponto para os centavos.');
       return;
     }
 
@@ -1238,44 +1340,28 @@
 
     if (valor === 0 && !await mostrarConfirm(`${jogador} levanta da mesa sem devolver fichas?`)) return;
 
+    // A pergunta acima espera o operador: outro toque pode ter gravado antes.
+    if (gravando || devolucaoContexto !== contexto) return;
+
     const btn = document.getElementById('btnConfirmarDevolucao');
-    btn.classList.add('disabled');
+    gravando = true;
+    travarBotao(btn, true);
 
+    let error;
     try {
-
-      if (valor > 0) {
-        const { error } = await client.from('movimentacoes').insert([{
-          jogador,
-          tipo: 'Saída',
-          valor,
-          modalidade: 'Cash',
-          observacao: observacao || null,
-          data: new Date().toISOString(),
-          mesa_id: mesaId
-        }]);
-
-        if (error) throw error;
-      }
-
-      if (devolucaoLevantar) {
-        const { error } = await client
-          .from('cash_mesa_jogadores')
-          .update({ levantou_em: new Date().toISOString() })
-          .eq('mesa_id', mesaId)
-          .eq('jogador', jogador);
-
-        if (error) throw error;
-      }
-
+      error = await gravarDevolucao({ ...contexto, valor, levantar: devolucaoLevantar, observacao });
     } catch (erro) {
-      console.error(erro);
-      btn.classList.remove('disabled');
-      await mostrarAlerta('Erro ao registrar a devolução. Tente de novo.');
-      await carregarDados();
+      error = erro;
+    } finally {
+      gravando = false;
+      travarBotao(btn, false);
+    }
+
+    if (error) {
+      await aposErroGravar(error, 'Erro ao registrar a devolução. Tente de novo.', 'modalDevolucao');
       return;
     }
 
-    btn.classList.remove('disabled');
     devolucaoContexto = null;
     fecharModal('modalDevolucao');
 
@@ -1295,6 +1381,7 @@
     if (!adminLiberado || mesaEncerrada() || !ROTULO_RECOLHIMENTO[tipo]) return;
 
     recolhimentoTipo = tipo;
+    recolhimentoChave = gerarChaveOperacao();
 
     document.getElementById('recolhimentoTitulo').textContent = `Inserir ${ROTULO_RECOLHIMENTO[tipo]}`;
     document.getElementById('recolhimentoInfo').innerHTML = `Fichas na mesa agora: <strong>${formatarMoeda(totaisMesa().fichas)}</strong>`;
@@ -1311,9 +1398,16 @@
   async function registrarRecolhimento() {
 
     const tipo = recolhimentoTipo;
+    const chave = recolhimentoChave;
     const btn = document.getElementById('btnConfirmarRecolhimento');
 
-    if (!adminLiberado || mesaEncerrada() || !ROTULO_RECOLHIMENTO[tipo] || btn.classList.contains('disabled')) return;
+    if (!adminLiberado || !ROTULO_RECOLHIMENTO[tipo] || gravando) return;
+
+    if (mesaEncerrada()) {
+      fecharModal('modalRecolhimento');
+      await mostrarAlerta(MENSAGENS_ERRO_BANCO.MESA_ENCERRADA);
+      return;
+    }
 
     const nome = ROTULO_RECOLHIMENTO[tipo].toLowerCase();
     const valor = lerValor('recolhimentoValor');
@@ -1322,7 +1416,7 @@
     const t = totaisMesa();
 
     if (!(valor > 0)) {
-      await mostrarAlerta(`Informe o valor de ${nome}.`);
+      await mostrarAlerta(Number.isNaN(valor) ? 'Valor inválido. Use só números, com vírgula ou ponto para os centavos.' : `Informe o valor de ${nome}.`);
       return;
     }
 
@@ -1331,26 +1425,43 @@
       return;
     }
 
-    btn.classList.add('disabled');
+    gravando = true;
+    travarBotao(btn, true);
 
-    const { error } = await client.from('cash_mesa_recolhimentos').insert([{
-      mesa_id: mesaId,
-      tipo,
-      valor,
-      dealer: dealer || null,
-      observacao: observacao || null
-    }]);
+    let error;
+    try {
+      ({ error } = await client.rpc('registrar_recolhimento_cash', {
+        p_mesa_id: mesaId,
+        p_tipo: tipo,
+        p_valor: valor,
+        p_dealer: dealer,
+        p_observacao: observacao,
+        p_chave: chave
+      }));
 
-    btn.classList.remove('disabled');
+      // sql/024 ainda não rodado: grava direto na tabela.
+      if (funcaoAusente(error)) {
+        error = await inserirComChave('cash_mesa_recolhimentos', {
+          mesa_id: mesaId,
+          tipo,
+          valor,
+          dealer: dealer || null,
+          observacao: observacao || null
+        }, chave);
+      }
+    } catch (erro) {
+      error = erro;
+    } finally {
+      gravando = false;
+      travarBotao(btn, false);
+    }
 
     if (error) {
-      console.error(error);
-      await mostrarAlerta(tipo === 'jackpot' && /check|tipo/i.test(error.message || '')
-        ? 'O Jackpot ainda não foi ativado. Rode o arquivo sql/009_cash_jackpot.sql no Supabase.'
-        : `Erro ao registrar ${nome}. Tente de novo.`);
+      await aposErroGravar(error, `Erro ao registrar ${nome}. Tente de novo.`, 'modalRecolhimento');
       return;
     }
 
+    recolhimentoChave = null;
     fecharModal('modalRecolhimento');
     await carregarDados();
   }
@@ -1367,13 +1478,23 @@
     const nome = (ROTULO_RECOLHIMENTO[item.tipo] || item.tipo).toLowerCase();
 
     if (!await mostrarConfirm(`Desfazer a retirada de ${nome} de ${formatarMoeda(item.valor)}? Ela fica registrada no Log.`)) return;
+    if (gravando) return;
 
-    const { error } = await client.from('cash_mesa_recolhimentos').delete().eq('id', id);
+    gravando = true;
+    let error;
+    try {
+      // Só com a mesa ativa (sql/024).
+      ({ error } = await client.rpc('desfazer_recolhimento_cash', { p_id: id }));
+      if (funcaoAusente(error)) ({ error } = await client.from('cash_mesa_recolhimentos').delete().eq('id', id));
+    } catch (erro) {
+      error = erro;
+    } finally {
+      gravando = false;
+    }
 
     if (error) {
       console.error(error);
-      await mostrarAlerta('Erro ao desfazer. Tente de novo.');
-      return;
+      await mostrarAlerta(mensagemErroGravar(error, 'Erro ao desfazer. Tente de novo.'));
     }
 
     await carregarDados();
@@ -1396,7 +1517,7 @@
       return;
     }
 
-    if (Math.abs(t.fichas) >= 0.005) {
+    if (centavos(t.fichas) !== 0) {
       await mostrarAlerta(t.fichas > 0
         ? `Ainda há ${formatarMoeda(t.fichas)} em fichas na mesa. Registre o rake, a caixinha e o jackpot (ou devoluções) até zerar antes de encerrar.`
         : `Saiu ${formatarMoeda(Math.abs(t.fichas))} a mais do que entrou. Confira as devoluções, o rake, a caixinha e o jackpot antes de encerrar.`);
@@ -1404,16 +1525,28 @@
     }
 
     if (!await mostrarConfirm(`Encerrar ${mesa.nome}? Rake ${formatarMoeda(t.rake)} · Caixinha ${formatarMoeda(t.caixinha)} · Jackpot ${formatarMoeda(t.jackpot)}. Os acertos dos jogadores continuam no Em Aberto.`)) return;
+    if (gravando) return;
 
-    const { error } = await client
-      .from('cash_mesas')
-      .update({ status: 'encerrado', encerrado_em: new Date().toISOString() })
-      .eq('id', mesaId);
+    gravando = true;
+    let error;
+    try {
+      // O banco confere de novo (sentados e fichas) com a mesa travada (sql/024).
+      ({ error } = await client.rpc('encerrar_mesa_cash', { p_mesa_id: mesaId }));
+      if (funcaoAusente(error)) {
+        ({ error } = await client
+          .from('cash_mesas')
+          .update({ status: 'encerrado', encerrado_em: new Date().toISOString() })
+          .eq('id', mesaId));
+      }
+    } catch (erro) {
+      error = erro;
+    } finally {
+      gravando = false;
+    }
 
     if (error) {
       console.error(error);
-      await mostrarAlerta('Erro ao encerrar a mesa. Tente de novo.');
-      return;
+      await mostrarAlerta(mensagemErroGravar(error, 'Erro ao encerrar a mesa. Tente de novo.'));
     }
 
     await carregarDados();
@@ -1431,7 +1564,33 @@
     if (!adminLiberado || !mesaEncerrada() || !mesaSemMovimentacoes()) return;
 
     if (!await mostrarConfirm(`Excluir ${mesa.nome}? A mesa não teve movimentações e será apagada da lista. Esta ação não pode ser desfeita.`)) return;
+    if (gravando) return;
 
+    gravando = true;
+    try {
+      await excluirMesaAgora();
+    } finally {
+      gravando = false;
+    }
+  }
+
+  async function excluirMesaAgora() {
+
+    // O banco confere e apaga numa transação só (sql/024).
+    const { error: erroRpc } = await client.rpc('excluir_mesa_cash', { p_mesa_id: mesaId });
+
+    if (!funcaoAusente(erroRpc)) {
+      if (erroRpc) {
+        console.error(erroRpc);
+        await mostrarAlerta(mensagemErroGravar(erroRpc, 'Erro ao excluir a mesa. Tente de novo.'));
+        await carregarDados();
+        return;
+      }
+      location.href = 'index.html?lista';
+      return;
+    }
+
+    // sql/024 ainda não rodado: confere e depois apaga (jeito antigo).
     const [resMovs, resRec] = await Promise.all([
       client.from('movimentacoes').select('id').eq('mesa_id', mesaId).limit(1),
       client.from('cash_mesa_recolhimentos').select('id').eq('mesa_id', mesaId).limit(1)
@@ -1469,11 +1628,20 @@
     if (!adminLiberado || !mesaEncerrada()) return;
 
     if (!await mostrarConfirm(`Reabrir ${mesa.nome}? Ela volta para as mesas ativas.`)) return;
+    if (gravando) return;
 
-    const { error } = await client
-      .from('cash_mesas')
-      .update({ status: 'ativo', encerrado_em: null })
-      .eq('id', mesaId);
+    gravando = true;
+    let error;
+    try {
+      ({ error } = await client
+        .from('cash_mesas')
+        .update({ status: 'ativo', encerrado_em: null })
+        .eq('id', mesaId));
+    } catch (erro) {
+      error = erro;
+    } finally {
+      gravando = false;
+    }
 
     if (error) {
       console.error(error);
@@ -1508,10 +1676,22 @@
 
     adminLiberado = true;
 
+    if (!mesaId) {
+      await carregarDados();
+      return;
+    }
+
     // Uma carga só ao abrir: usa a que o Realtime faz ao conectar (js/comum.js).
+    // Só ouve as linhas desta mesa (outras mesas e torneios não recarregam esta).
     await iniciarRealtimeComCarga({
       nome: 'cash-mesa-realtime',
-      tabelas: ['cash_mesas', 'cash_mesa_jogadores', 'cash_mesa_recolhimentos', 'movimentacoes', 'jogadores'],
+      tabelas: [
+        { tabela: 'cash_mesas', filtro: `id=eq.${mesaId}` },
+        { tabela: 'cash_mesa_jogadores', filtro: `mesa_id=eq.${mesaId}` },
+        { tabela: 'cash_mesa_recolhimentos', filtro: `mesa_id=eq.${mesaId}` },
+        { tabela: 'movimentacoes', filtro: `mesa_id=eq.${mesaId}` },
+        'jogadores'
+      ],
       aoMudar: tabelas => {
         if (tabelas) tabelasMudadasMesa = new Set([...(tabelasMudadasMesa || []), ...tabelas]);
         return carregarDados(!!tabelas);
