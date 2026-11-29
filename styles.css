@@ -2222,7 +2222,7 @@ body.mnu-gaveta .mini-relogio {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   padding-bottom: 8px;
   margin-bottom: 2px;
   border-bottom: 1px solid var(--borda);
@@ -2233,21 +2233,23 @@ body.mnu-gaveta .mini-relogio {
 .hj-coluna-topo .hj-coluna-sub {
   margin: 0;
   display: flex;
-  flex-direction: column;
   justify-content: center;
   align-items: center;
-  gap: 1px;
+  flex-wrap: wrap;
+  gap: 1px 8px;
   line-height: 1.25;
-  white-space: nowrap;
+  min-width: 0;
 }
+
+.hj-fluxo { white-space: nowrap; }
 
 .hj-coluna-topo { min-height: 40px; }
 
 .hj-fluxo {
   display: inline-flex;
   align-items: center;
-  gap: 3px;
-  font-size: 13px;
+  gap: 2px;
+  font-size: 12px;
   font-weight: 600;
   color: var(--texto-2);
 }
