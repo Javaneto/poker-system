@@ -1,6 +1,7 @@
 /*
  * Estatísticas de torneio usadas no Diretor e na Tela da TV:
- * fichas por entrada, Chip Count, jogadores restantes e Avg Stack.
+ * fichas por entrada, Chip Count, jogadores restantes, Avg Stack, premiação,
+ * formato dos blinds e as contas do relógio (funções puras, sem tela nem banco).
  *
  * Fichas: cada tipo de entrada (torneio_valores.tipo) tem um montante de
  * fichas (coluna fichas, sql/010_fichas_torneio.sql). A movimentação guarda o
@@ -54,6 +55,135 @@ function tsAvgStack(chipCount, restantes) {
 
 function tsFormatarFichas(valor) {
   return Number(valor || 0).toLocaleString('pt-BR', { maximumFractionDigits: 0 });
+}
+
+// Blind exato e curto: 500 → "500", 1000 → "1K", 1250 → "1,25K",
+// 12500 → "12,5K". Valor que não cabe em 2 casas sai inteiro (1125 → "1.125").
+// Antes arredondava para 1 casa: 1.250 aparecia como "1,3K".
+function tsFormatarBlind(valor) {
+  const n = Math.round(Number(valor) || 0);
+  if (Math.abs(n) < 1000) return String(n);
+  if (n % 10 !== 0) return n.toLocaleString('pt-BR');
+  return `${(n / 1000).toLocaleString('pt-BR', { maximumFractionDigits: 2 })}K`;
+}
+
+function tsTextoBlinds(nivel, separador = ' / ') {
+  if (!nivel) return '-';
+  return `${tsFormatarBlind(nivel.sb)}${separador}${tsFormatarBlind(nivel.bb)} - ${tsFormatarBlind(nivel.ante || 0)}`;
+}
+
+// ---------------------------------------------------------------------------
+// Relógio do torneio (funções puras: recebem a hora "agora" em ms)
+// ---------------------------------------------------------------------------
+// O estado fica no banco: relogio_nivel_atual, relogio_segundos_restantes
+// (no momento do início), relogio_iniciado_em, relogio_rodando, flags de
+// intervalo e tempo_decorrido_segundos. "agoraMs" deve ser a hora do
+// servidor (Date.now() + diferença medida com agora_servidor, sql/026).
+
+// Minutos de um nível em segundos; vazio, inválido ou negativo = 0
+// (mesma regra de torneio_minutos_em_segundos no banco).
+function tsMinutosEmSegundos(minutos) {
+  const n = Number(minutos);
+  return Number.isFinite(n) && n > 0 ? Math.round(n * 60) : 0;
+}
+
+function tsIndiceNivel(torneio, niveis) {
+  if (!niveis || niveis.length === 0) return 0;
+  return Math.min(Math.max(Number(torneio?.relogio_nivel_atual) || 0, 0), niveis.length - 1);
+}
+
+function tsSegundosDesdeInicio(torneio, agoraMs) {
+  if (!torneio?.relogio_rodando || !torneio.relogio_iniciado_em) return 0;
+  const inicio = new Date(torneio.relogio_iniciado_em).getTime();
+  if (!Number.isFinite(inicio)) return 0;
+  return Math.max(Math.floor((agoraMs - inicio) / 1000), 0);
+}
+
+// Segundos que faltam no nível (ou intervalo) atual. Sem níveis = null
+// (não há relógio), para nunca confundir com "tempo acabou".
+function tsSegundosRestantes(torneio, niveis, agoraMs) {
+  if (!torneio || !niveis || niveis.length === 0) return null;
+  const nivel = niveis[tsIndiceNivel(torneio, niveis)];
+  const base = torneio.relogio_segundos_restantes ?? tsMinutosEmSegundos(nivel?.duracao);
+  return Math.max(base - tsSegundosDesdeInicio(torneio, agoraMs), 0);
+}
+
+function tsTempoDecorrido(torneio, agoraMs) {
+  if (!torneio) return 0;
+  return (Number(torneio.tempo_decorrido_segundos) || 0) + tsSegundosDesdeInicio(torneio, agoraMs);
+}
+
+// Segundos até o próximo intervalo da estrutura; 0 = em intervalo agora;
+// null = nenhum intervalo pela frente.
+function tsSegundosAteProximoIntervalo(torneio, niveis, agoraMs) {
+  const restante = tsSegundosRestantes(torneio, niveis, agoraMs);
+  if (restante === null) return null;
+  if (torneio.relogio_em_intervalo) return 0;
+  const indice = tsIndiceNivel(torneio, niveis);
+  if (tsMinutosEmSegundos(niveis[indice]?.pausa) > 0) return restante;
+  let acumulado = restante;
+  for (let i = indice + 1; i < niveis.length; i++) {
+    acumulado += tsMinutosEmSegundos(niveis[i]?.duracao);
+    if (tsMinutosEmSegundos(niveis[i]?.pausa) > 0) return acumulado;
+  }
+  return null;
+}
+
+// O relógio chegou a zero e precisa avançar? Só com níveis válidos.
+function tsRelogioPrecisaAvancar(torneio, niveis, agoraMs) {
+  if (!torneio || torneio.status === 'encerrado' || !torneio.relogio_rodando) return false;
+  const restante = tsSegundosRestantes(torneio, niveis, agoraMs);
+  return restante !== null && restante <= 0;
+}
+
+// Próximo estado do relógio quando o tempo acaba (mesma regra da função
+// avancar_nivel_torneio do banco). Devolve os campos a gravar, ou null se não
+// dá para avançar (sem níveis ou próximo nível sem duração): assim a tela
+// nunca grava nível -1 nem fica avançando a cada segundo.
+// Usado só enquanto o banco ainda não tem o sql/026.
+function tsProximoEstadoRelogio(torneio, niveis, agoraMs) {
+  if (!torneio || !niveis || niveis.length === 0) return null;
+  const indice = tsIndiceNivel(torneio, niveis);
+  const nivel = niveis[indice];
+  const comum = {
+    relogio_iniciado_em: new Date(agoraMs).toISOString(),
+    relogio_rodando: true,
+    tempo_decorrido_segundos: tsTempoDecorrido(torneio, agoraMs)
+  };
+
+  if (torneio.relogio_em_intervalo && !torneio.relogio_intervalo_avanca_nivel) {
+    return {
+      ...comum,
+      relogio_em_intervalo: false,
+      relogio_intervalo_avanca_nivel: false,
+      relogio_segundos_pre_intervalo: null,
+      relogio_segundos_restantes: torneio.relogio_segundos_pre_intervalo ?? tsMinutosEmSegundos(nivel?.duracao)
+    };
+  }
+
+  const pausa = tsMinutosEmSegundos(nivel?.pausa);
+
+  if (torneio.relogio_em_intervalo || pausa <= 0) {
+    const proximo = Math.min(indice + 1, niveis.length - 1);
+    const segundos = tsMinutosEmSegundos(niveis[proximo]?.duracao);
+    if (segundos <= 0) return null;
+    return {
+      ...comum,
+      relogio_nivel_atual: proximo,
+      relogio_em_intervalo: false,
+      relogio_intervalo_avanca_nivel: false,
+      relogio_segundos_pre_intervalo: null,
+      relogio_segundos_restantes: segundos
+    };
+  }
+
+  return {
+    ...comum,
+    relogio_nivel_atual: indice,
+    relogio_em_intervalo: true,
+    relogio_intervalo_avanca_nivel: true,
+    relogio_segundos_restantes: pausa
+  };
 }
 
 // Pior colocação ainda livre (de N até 2) para o próximo eliminado.

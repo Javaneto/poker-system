@@ -10,6 +10,7 @@
 
   <script src="https://unpkg.com/@supabase/supabase-js@2.119.2/dist/umd/supabase.js" integrity="sha384-A97u3Qnt9GZHURO9YJZRe7VQgGUeFzcv6I1oIGnUTxQrCxnpQMwR0/G8F2zt9abZ" crossorigin="anonymous"></script>
   <script src="js/supabase.js"></script>
+  <script src="js/comum.js"></script>
 
   <link rel="stylesheet" href="styles.css">
   <link rel="stylesheet" href="cash.css">
@@ -38,12 +39,6 @@
         <button type="button" data-valor="encerrado" aria-pressed="false" onclick="filtrarTorneiosPorStatus('encerrado')">Encerrados</button>
         <button type="button" data-valor="" aria-pressed="false" onclick="filtrarTorneiosPorStatus('')">Todos</button>
       </div>
-
-      <select id="filtroStatusTorneios" class="oculto" onchange="renderizarListaTorneios()" aria-hidden="true" tabindex="-1">
-        <option value="aberto">Ativos</option>
-        <option value="encerrado">Encerrados</option>
-        <option value="">Todos</option>
-      </select>
     </div>
 
     <div id="listaTorneios" class="grid-torneios"></div>
@@ -138,7 +133,7 @@
     <p id="alertaMensagem" class="modal-resumo"></p>
 
     <div class="modal-acoes">
-      <button class="btn-dark" style="flex:1;" onclick="confirmarAlerta()">
+      <button class="btn-dark" style="flex:1;" data-fechar-modal onclick="confirmarAlerta()">
         OK
       </button>
     </div>
@@ -152,7 +147,7 @@
     <p id="confirmMensagem" class="modal-resumo"></p>
 
     <div class="modal-acoes">
-      <button class="btn-gray" onclick="responderConfirm(false)">
+      <button class="btn-gray" data-fechar-modal onclick="responderConfirm(false)">
         Cancelar
       </button>
 
@@ -164,7 +159,10 @@
 </div>
 
 <script>
-  console.log('Página de Torneios iniciada');
+
+  // Diálogos (mostrarAlerta / mostrarConfirm), escapeHtml, mensagens de erro
+  // do banco e dinheiro em centavos vêm do js/comum.js. O ESC é tratado pelo
+  // js/menu.js (fecha o modal de cima).
 
   const TIPOS_REGISTRO_FIXOS = [
     { chave: 'buy-in', nome: 'Buy-in' },
@@ -179,10 +177,19 @@
   let adminLiberado = false;
   let torneioAtualId = null;
   let todosTorneios = [];
-  let todosValoresTorneios = [];
-  let totaisTorneios = new Map(); // premiação e jogadores prontos por torneio (visão torneios_totais, sql/016)
+  let filtroStatusAtual = 'aberto'; // 'aberto' | 'encerrado' | '' (todos)
+
+  // Valor de entrada e totais (visão torneios_totais) só dos cards já vistos.
+  let valoresPorTorneio = new Map(); // id -> primeiro tipo de entrada
+  let totaisTorneios = new Map();    // id -> { premio_entradas, jogadores }
+  let detalhesCarregados = new Set();
+  let detalhesEmCarga = new Set();
+  let erroDetalhes = false;
+
+  // Estruturas e padrões: só buscados ao abrir o "Novo Torneio".
   let estruturasPremiacao = [];
   let estruturasBlinds = [];
+  let estruturasCarregadas = false;
 
   // Padrões de "Estruturas de Torneio" (configuracoes.padrao_torneio).
   let padraoTorneio = {};
@@ -193,68 +200,9 @@
 
   let tiposRegistroAtivos = [];
 
-  function escapeHtml(valor) {
-    return String(valor ?? '').replace(/[&<>"']/g, (c) => ({
-      '&': '&amp;',
-      '<': '&lt;',
-      '>': '&gt;',
-      '"': '&quot;',
-      "'": '&#39;'
-    }[c]));
-  }
-
-  let _resolveAlerta = null;
-  let _resolveConfirm = null;
-
-  function mostrarAlerta(mensagem) {
-
-    return new Promise(resolve => {
-
-      document.getElementById('alertaMensagem').textContent = mensagem;
-      document.getElementById('modalAlerta').classList.add('aberto');
-
-      _resolveAlerta = resolve;
-    });
-  }
-
-  function confirmarAlerta() {
-
-    document.getElementById('modalAlerta').classList.remove('aberto');
-
-    if (_resolveAlerta) {
-      const resolver = _resolveAlerta;
-      _resolveAlerta = null;
-      resolver();
-    }
-  }
-
-  function mostrarConfirm(mensagem) {
-
-    return new Promise(resolve => {
-
-      document.getElementById('confirmMensagem').textContent = mensagem;
-      document.getElementById('modalConfirm').classList.add('aberto');
-
-      _resolveConfirm = resolve;
-    });
-  }
-
-  function responderConfirm(valor) {
-
-    document.getElementById('modalConfirm').classList.remove('aberto');
-
-    if (_resolveConfirm) {
-      const resolver = _resolveConfirm;
-      _resolveConfirm = null;
-      resolver(valor);
-    }
-  }
-
   client.auth.onAuthStateChange((event, session) => {
 
     adminLiberado = !!session;
-
-    console.log('Estado de autenticação ADM:', event, adminLiberado);
 
     if (!adminLiberado) {
       window.location.href = `login.html?redirect=${encodeURIComponent(window.location.href)}`;
@@ -279,93 +227,91 @@
 
   async function carregarDados() {
 
-    const { data: configuracaoDB } = await client
-      .from('configuracoes')
-      .select('*')
-      .eq('id', 1)
-      .single();
+    const lista = document.getElementById('listaTorneios');
+
+    const [resConfig, resTorneios] = await Promise.all([
+      client.from('configuracoes').select('torneio_atual_id,tipos_registro_ativos,padrao_torneio').eq('id', 1).maybeSingle(),
+      // Economia de tráfego: a lista vem só com as colunas dos cards.
+      client.from('torneios').select('id,nome,status,criado_em,ajuste_premiacao').order('criado_em', { ascending: false })
+    ]);
+
+    const erro = resConfig.error || resTorneios.error;
+
+    if (erro) {
+      // Antes a falha aparecia como "Nenhum torneio cadastrado ainda".
+      console.error(erro);
+      mostrarErroLista(lista, 'Não foi possível carregar os torneios. Confira a internet.');
+      return;
+    }
+
+    const configuracaoDB = resConfig.data;
 
     torneioAtualId = configuracaoDB?.torneio_atual_id || null;
     tiposRegistroAtivos = configuracaoDB?.tipos_registro_ativos || TIPOS_REGISTRO_FIXOS.map(t => t.chave);
     tiposRegistroAtivos = [...new Set([...TIPOS_REGISTRO_OBRIGATORIOS, ...tiposRegistroAtivos])];
     padraoTorneio = configuracaoDB?.padrao_torneio || {};
 
-    // Economia de tráfego: a lista vem só com as colunas dos cards. Valor de
-    // entrada e totais dos torneios encerrados só são buscados quando a aba
-    // Encerrados (ou Todos) é aberta.
-    const { data: torneiosDB } = await client
-      .from('torneios')
-      .select('id,nome,status,criado_em,ajuste_premiacao')
-      .order('criado_em', { ascending: false });
+    todosTorneios = resTorneios.data || [];
 
-    todosTorneios = torneiosDB || [];
-
-    todosValoresTorneios = [];
+    valoresPorTorneio = new Map();
     totaisTorneios = new Map();
     detalhesCarregados = new Set();
-
-    await garantirDetalhesTorneios();
-
-    const { data: estruturasDB } = await client
-      .from('premiacao_estruturas')
-      .select('*')
-      .order('id', { ascending: true });
-
-    estruturasPremiacao = estruturasDB || [];
-
-    const { data: estruturasBlindsDB } = await client
-      .from('estruturas_blinds')
-      .select('*')
-      .order('id', { ascending: true });
-
-    estruturasBlinds = estruturasBlindsDB || [];
+    erroDetalhes = false;
 
     renderizarListaTorneios();
   }
 
-  let detalhesCarregados = new Set(); // ids com valores/totais já buscados
-
   function torneiosDoFiltro() {
-    const filtroStatus = document.getElementById('filtroStatusTorneios').value;
-    return filtroStatus
-      ? todosTorneios.filter(t => (t.status || 'aberto') === filtroStatus)
+    return filtroStatusAtual
+      ? todosTorneios.filter(t => (t.status || 'aberto') === filtroStatusAtual)
       : todosTorneios;
   }
 
-  // Busca valores e totais só dos torneios do filtro que ainda não vieram.
-  async function garantirDetalhesTorneios() {
+  // Busca valor de entrada e totais só dos cards da página que ainda não
+  // vieram (antes buscava de todos os torneios do filtro de uma vez: com
+  // muitos torneios passava do limite de 1000 linhas e os cards ficavam com "-").
+  async function garantirDetalhes(torneios) {
 
-    const ids = torneiosDoFiltro().map(t => t.id).filter(id => !detalhesCarregados.has(id));
+    const ids = torneios.map(t => t.id).filter(id => !detalhesCarregados.has(id) && !detalhesEmCarga.has(id));
 
     if (ids.length === 0) return;
 
-    const [resValores, resTotais] = await Promise.all([
-      client.from('torneio_valores').select('torneio_id,tipo,valor_total,ordem').in('torneio_id', ids).order('ordem', { ascending: true }),
-      client.from('torneios_totais').select('torneio_id,premio_entradas,jogadores').in('torneio_id', ids)
-    ]);
+    ids.forEach(id => detalhesEmCarga.add(id));
 
-    if (resValores.error || resTotais.error) {
-      console.error(resValores.error || resTotais.error);
-      return;
+    try {
+      const [resValores, resTotais] = await Promise.all([
+        client.from('torneio_valores').select('torneio_id,tipo,valor_total,ordem').in('torneio_id', ids).order('ordem', { ascending: true }),
+        client.from('torneios_totais').select('torneio_id,premio_entradas,jogadores').in('torneio_id', ids)
+      ]);
+
+      if (resValores.error || resTotais.error) throw resValores.error || resTotais.error;
+
+      (resValores.data || []).forEach(v => {
+        const chave = String(v.torneio_id);
+        if (!valoresPorTorneio.has(chave)) valoresPorTorneio.set(chave, v);
+      });
+
+      (resTotais.data || []).forEach(t => totaisTorneios.set(String(t.torneio_id), t));
+
+      ids.forEach(id => detalhesCarregados.add(id));
+    } catch (erro) {
+      console.error(erro);
+      erroDetalhes = true;
+    } finally {
+      ids.forEach(id => detalhesEmCarga.delete(id));
     }
 
-    todosValoresTorneios = [...todosValoresTorneios, ...(resValores.data || [])]
-      .sort((a, b) => Number(a.ordem) - Number(b.ordem));
+    renderizarListaTorneios();
+  }
 
-    (resTotais.data || []).forEach(t => totaisTorneios.set(String(t.torneio_id), t));
-
-    ids.forEach(id => detalhesCarregados.add(id));
+  function tentarDetalhesDeNovo() {
+    erroDetalhes = false;
+    renderizarListaTorneios();
   }
 
   const ICONE_LIXEIRA = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6M10 11v6M14 11v6"/></svg>';
-  const ICONE_CALENDARIO = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg>';
   const ICONE_RELOGIO_TORNEIO = '<svg class="cg-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>';
   const ICONE_PESSOAS_TORNEIO = '<svg class="cg-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M2 20c0-3.5 3-6 7-6s7 2.5 7 6"/><circle cx="17" cy="9" r="2.5"/><path d="M17 14c2.8 0 5 2 5 5"/></svg>';
-
-  function formatarMoedaTorneio(valor) {
-    return Number(valor || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
-  }
-
   const ICONE_TROFEU = '<svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 21h8M12 17v4M7 4h10v5a5 5 0 0 1-10 0z"/><path d="M17 5h3v2a3 3 0 0 1-3 3M7 5H4v2a3 3 0 0 0 3 3"/></svg>';
 
   function mostrarListaVazia(lista, mensagem) {
@@ -378,9 +324,22 @@
     `;
   }
 
+  function mostrarErroLista(lista, mensagem) {
+
+    paginacaoTorneios?.esconder();
+
+    lista.innerHTML = `
+      <div class="lista-vazia">
+        <span class="lista-vazia-icone">${ICONE_TROFEU}</span>
+        <p>${escapeHtml(mensagem)}</p>
+        <button type="button" class="btn-gray" onclick="carregarDados()">Tentar de novo</button>
+      </div>
+    `;
+  }
+
   function filtrarTorneiosPorStatus(valor) {
 
-    document.getElementById('filtroStatusTorneios').value = valor;
+    filtroStatusAtual = valor;
     paginacaoTorneios?.voltarInicio();
 
     document.querySelectorAll('#filtroSegmentado button').forEach(botao => {
@@ -389,9 +348,7 @@
       botao.setAttribute('aria-pressed', ativo ? 'true' : 'false');
     });
 
-    garantirDetalhesTorneios()
-      .catch(erro => console.error(erro))
-      .then(() => renderizarListaTorneios());
+    renderizarListaTorneios();
   }
 
   let paginacaoTorneios = null;
@@ -402,13 +359,10 @@
 
     if (!paginacaoTorneios) paginacaoTorneios = criarPaginacaoCards({ grid: lista, aoMudar: () => renderizarListaTorneios() });
     paginacaoTorneios.esconder();
-    const filtroStatus = document.getElementById('filtroStatusTorneios').value;
 
     lista.innerHTML = '';
 
-    const torneiosFiltrados = filtroStatus
-      ? todosTorneios.filter(t => (t.status || 'aberto') === filtroStatus)
-      : todosTorneios;
+    const torneiosFiltrados = torneiosDoFiltro();
 
     const contador = document.getElementById('contadorTorneios');
 
@@ -428,94 +382,112 @@
       return;
     }
 
-    paginacaoTorneios.fatiar(torneiosFiltrados).forEach(torneio => {
+    const pagina = paginacaoTorneios.fatiar(torneiosFiltrados);
 
-      const valoresDoTorneio = todosValoresTorneios.filter(v => v.torneio_id === torneio.id);
-      const primeiroValor = valoresDoTorneio[0];
+    pagina.forEach(torneio => lista.appendChild(criarCardTorneio(torneio)));
 
-      const ehAtual = torneioAtualId === torneio.id;
-      const estaEncerrado = torneio.status === 'encerrado';
-
-      // Mesmo cálculo do Diretor: soma do prêmio das entradas + ajuste manual.
-      const tot = totaisTorneios.get(String(torneio.id));
-      const premiacao = Number(tot?.premio_entradas || 0) + Number(torneio.ajuste_premiacao || 0);
-      const qtdJogadores = Number(tot?.jogadores || 0);
-
-      const dataFormatada = new Date(torneio.criado_em).toLocaleString('pt-BR', {
-        day: '2-digit',
-        month: '2-digit',
-        year: 'numeric',
-        hour: '2-digit',
-        minute: '2-digit'
-      });
-
-      // Card no mesmo formato da lista de mesas do Cash Game.
-      const div = document.createElement('div');
-
-      div.className = 'cg-mesa-card torneio-card-cg' + (ehAtual ? ' atual' : '');
-
-      div.innerHTML = `
-        <div class="cg-mesa-topo">
-          <h3>${escapeHtml(torneio.nome)}</h3>
-        </div>
-        <div class="cg-mesa-linha">${ICONE_RELOGIO_TORNEIO}<span class="torneio-card-data">${dataFormatada}</span>
-          ${ehAtual && !estaEncerrado
-            ? '<span class="cg-badge torneio-atual" title="Torneio atual (aberto)">Atual</span>'
-            : `<span class="cg-badge ${estaEncerrado ? 'encerrado' : 'ativo'}">${estaEncerrado ? 'Encerrado' : 'Aberto'}</span>`}
-        </div>
-        <div class="cg-mesa-numeros">
-          <div><span>${primeiroValor ? escapeHtml(primeiroValor.tipo) : 'Buy-in'}</span><strong>${primeiroValor ? formatarMoedaTorneio(primeiroValor.valor_total) : '-'}</strong></div>
-          <div><span>Premiação</span><strong>${formatarMoedaTorneio(premiacao)}</strong></div>
-        </div>
-        <div class="cg-mesa-linha torneio-card-rodape">${ICONE_PESSOAS_TORNEIO}<span>${qtdJogadores} ${qtdJogadores === 1 ? 'jogador' : 'jogadores'}</span></div>
+    if (erroDetalhes) {
+      const aviso = document.createElement('div');
+      aviso.className = 'lista-vazia';
+      aviso.style.gridColumn = '1 / -1';
+      aviso.innerHTML = `
+        <p>Não foi possível carregar os valores dos torneios.</p>
+        <button type="button" class="btn-gray" onclick="tentarDetalhesDeNovo()">Tentar de novo</button>
       `;
+      lista.appendChild(aviso);
+      return;
+    }
 
-      const rodape = div.querySelector('.torneio-card-rodape');
-
-      // Excluir só aparece em torneio encerrado (antes era um botão sempre desabilitado).
-      if (estaEncerrado) {
-
-        const btnExcluir = document.createElement('button');
-
-        btnExcluir.type = 'button';
-        btnExcluir.className = 'torneio-card-excluir' + (adminLiberado ? '' : ' disabled');
-        btnExcluir.innerHTML = ICONE_LIXEIRA;
-        btnExcluir.title = 'Excluir torneio';
-        btnExcluir.setAttribute('aria-label', btnExcluir.title);
-        btnExcluir.onclick = e => { e.stopPropagation(); excluirTorneio(torneio.id, torneio.nome); };
-        btnExcluir.onkeydown = e => e.stopPropagation();
-
-        rodape.appendChild(btnExcluir);
-      }
-
-      // O card inteiro é o botão (como no Cash Game): atual → abre no Diretor; outro → seleciona.
-      const acao = document.createElement('span');
-      acao.className = 'cg-mesa-acao torneio-card-acao';
-      acao.textContent = 'Abrir torneio ›';
-      rodape.appendChild(acao);
-
-      const podeAgir = ehAtual || adminLiberado;
-      const executar = () => {
-        if (ehAtual) window.location.href = 'diretor.html';
-        else if (adminLiberado) selecionarTorneio(torneio.id);
-      };
-
-      div.setAttribute('role', ehAtual ? 'link' : 'button');
-      div.setAttribute('aria-label', `${torneio.nome}: abrir torneio`);
-      div.tabIndex = podeAgir ? 0 : -1;
-      div.classList.toggle('sem-acao', !podeAgir);
-      div.onclick = executar;
-      div.onkeydown = e => {
-        if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); executar(); }
-      };
-
-      lista.appendChild(div);
-    });
+    garantirDetalhes(pagina);
   }
+
+  function criarCardTorneio(torneio) {
+
+    const chave = String(torneio.id);
+    const carregado = detalhesCarregados.has(torneio.id);
+    const primeiroValor = valoresPorTorneio.get(chave);
+
+    const ehAtual = torneioAtualId === torneio.id;
+    const estaEncerrado = torneio.status === 'encerrado';
+
+    // Mesmo cálculo do Diretor: soma do prêmio das entradas + ajuste manual,
+    // em centavos inteiros.
+    const tot = totaisTorneios.get(chave);
+    const premiacao = deCentavos(paraCentavos(tot?.premio_entradas) + paraCentavos(torneio.ajuste_premiacao));
+    const qtdJogadores = Number(tot?.jogadores || 0);
+    const textoCarregando = '…';
+
+    const dataFormatada = formatarDataHora(torneio.criado_em);
+
+    // Card no mesmo formato da lista de mesas do Cash Game.
+    const div = document.createElement('div');
+
+    div.className = 'cg-mesa-card torneio-card-cg' + (ehAtual ? ' atual' : '');
+
+    div.innerHTML = `
+      <div class="cg-mesa-topo">
+        <h3>${escapeHtml(torneio.nome)}</h3>
+      </div>
+      <div class="cg-mesa-linha">${ICONE_RELOGIO_TORNEIO}<span class="torneio-card-data">${escapeHtml(dataFormatada)}</span>
+        ${ehAtual && !estaEncerrado
+          ? '<span class="cg-badge torneio-atual" title="Torneio atual (aberto)">Atual</span>'
+          : `<span class="cg-badge ${estaEncerrado ? 'encerrado' : 'ativo'}">${estaEncerrado ? 'Encerrado' : 'Aberto'}</span>`}
+      </div>
+      <div class="cg-mesa-numeros">
+        <div><span>${primeiroValor ? escapeHtml(primeiroValor.tipo) : 'Buy-in'}</span><strong>${!carregado ? textoCarregando : (primeiroValor ? formatarMoeda(primeiroValor.valor_total) : '-')}</strong></div>
+        <div><span>Premiação</span><strong>${carregado ? formatarMoeda(premiacao) : textoCarregando}</strong></div>
+      </div>
+      <div class="cg-mesa-linha torneio-card-rodape">${ICONE_PESSOAS_TORNEIO}<span>${carregado ? `${qtdJogadores} ${qtdJogadores === 1 ? 'jogador' : 'jogadores'}` : textoCarregando}</span></div>
+    `;
+
+    const rodape = div.querySelector('.torneio-card-rodape');
+
+    // Excluir só aparece em torneio encerrado.
+    if (estaEncerrado) {
+
+      const btnExcluir = document.createElement('button');
+
+      btnExcluir.type = 'button';
+      btnExcluir.className = 'torneio-card-excluir';
+      btnExcluir.innerHTML = ICONE_LIXEIRA;
+      btnExcluir.title = 'Excluir torneio';
+      btnExcluir.setAttribute('aria-label', btnExcluir.title);
+      btnExcluir.onclick = e => { e.stopPropagation(); excluirTorneio(torneio.id, torneio.nome); };
+      btnExcluir.onkeydown = e => e.stopPropagation();
+
+      rodape.appendChild(btnExcluir);
+    }
+
+    // O card inteiro é o botão (como no Cash Game): atual → abre no Diretor; outro → seleciona.
+    const acao = document.createElement('span');
+    acao.className = 'cg-mesa-acao torneio-card-acao';
+    acao.textContent = 'Abrir torneio ›';
+    rodape.appendChild(acao);
+
+    const executar = () => {
+      if (ehAtual) window.location.href = 'diretor.html';
+      else selecionarTorneio(torneio.id);
+    };
+
+    div.setAttribute('role', ehAtual ? 'link' : 'button');
+    div.setAttribute('aria-label', `${torneio.nome}: abrir torneio`);
+    div.tabIndex = 0;
+    div.onclick = executar;
+    div.onkeydown = e => {
+      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); executar(); }
+    };
+
+    return div;
+  }
+
+  // Trava contra clique duplo / Enter repetido nas ações da lista.
+  let acaoListaEmAndamento = false;
 
   async function selecionarTorneio(torneioId) {
 
-    if (!adminLiberado) return;
+    if (!adminLiberado || acaoListaEmAndamento) return;
+
+    acaoListaEmAndamento = true;
 
     // Sem confirmação: torna o torneio atual e abre no Diretor.
     const { error } = await client
@@ -524,19 +496,29 @@
       .eq('id', 1);
 
     if (error) {
-      await mostrarAlerta('Erro ao selecionar torneio');
+      acaoListaEmAndamento = false;
       console.error(error);
+      await mostrarAlerta('Erro ao selecionar o torneio. Confira a internet e tente de novo.');
       return;
     }
-
-    console.log('Torneio atual alterado para:', torneioId);
 
     window.location.href = 'diretor.html';
   }
 
   async function excluirTorneio(torneioId, nomeTorneio) {
 
-    if (!adminLiberado) return;
+    if (!adminLiberado || acaoListaEmAndamento) return;
+
+    acaoListaEmAndamento = true;
+
+    try {
+      await excluirTorneioConfirmado(torneioId, nomeTorneio);
+    } finally {
+      acaoListaEmAndamento = false;
+    }
+  }
+
+  async function excluirTorneioConfirmado(torneioId, nomeTorneio) {
 
     const torneio = todosTorneios.find(t => t.id === torneioId);
 
@@ -553,8 +535,8 @@
       .eq('torneio_id', torneioId);
 
     if (erroContagem) {
-      await mostrarAlerta('Erro ao verificar as movimentações do torneio. Tente novamente.');
       console.error(erroContagem);
+      await mostrarAlerta('Erro ao verificar as movimentações do torneio. Tente novamente.');
       return;
     }
 
@@ -571,15 +553,13 @@
       .eq('id', torneioId);
 
     if (error) {
+      console.error(error);
       // 23503: entrou alguma movimentação no meio do caminho.
       await mostrarAlerta(error.code === '23503'
         ? avisoTorneioComMovimentacoes(nomeTorneio)
         : 'Erro ao excluir torneio');
-      console.error(error);
       return;
     }
-
-    console.log('Torneio excluído:', torneioId);
 
     await carregarDados();
   }
@@ -600,7 +580,7 @@
 
       div.innerHTML = `
         <span class="tipo-nome-fixo">${escapeHtml(tipoFixo.nome)}</span>
-        <input type="number" class="tipo-total" placeholder="Valor do bounty" min="0" value="${total}" style="flex:2;">
+        <input type="number" class="tipo-total" placeholder="Valor do bounty" min="0" step="0.01" inputmode="decimal" value="${escapeHtml(total)}" style="flex:2;">
         <span style="color:var(--apagado);font-size:12px;">Descontado do prêmio a cada Registro/Rebuy</span>
       `;
 
@@ -617,9 +597,9 @@
         <label style="display:flex;align-items:center;gap:6px;white-space:nowrap;">
           <input type="checkbox" class="tipo-ativo" style="width:auto;margin:0;" ${ativo ? 'checked' : ''}> Ativo
         </label>
-        <input type="number" class="tipo-total" placeholder="Valor (pode ser 0)" min="0" value="${total || ''}">
-        <input type="number" class="tipo-rake" placeholder="Rake" min="0" value="${rake || ''}">
-        <input type="number" class="tipo-fichas" placeholder="Fichas" title="Montante de fichas desta entrada" min="0" step="1" inputmode="numeric" value="${fichas || ''}">
+        <input type="number" class="tipo-total" placeholder="Valor (pode ser 0)" min="0" step="0.01" inputmode="decimal" value="${escapeHtml(total || '')}">
+        <input type="number" class="tipo-rake" placeholder="Rake" min="0" step="0.01" inputmode="decimal" value="${escapeHtml(rake || '')}">
+        <input type="number" class="tipo-fichas" placeholder="Fichas" title="Montante de fichas desta entrada" min="0" step="1" inputmode="numeric" value="${escapeHtml(fichas || '')}">
       `;
 
       document.getElementById(containerId).appendChild(div);
@@ -628,10 +608,10 @@
 
     div.innerHTML = `
       <span class="tipo-nome-fixo">${escapeHtml(tipoFixo.nome)}</span>
-      <input type="number" class="tipo-total" placeholder="Valor total (deixe vazio p/ desativar)" min="0" value="${total}">
-      <input type="number" class="tipo-rake" placeholder="Rake" min="0" value="${rake}">
+      <input type="number" class="tipo-total" placeholder="Valor total (deixe vazio p/ desativar)" min="0" step="0.01" inputmode="decimal" value="${escapeHtml(total)}">
+      <input type="number" class="tipo-rake" placeholder="Rake" min="0" step="0.01" inputmode="decimal" value="${escapeHtml(rake)}">
       <span class="tipo-prize">R$ 0,00</span>
-      <input type="number" class="tipo-fichas" placeholder="Fichas" title="Montante de fichas desta entrada" min="0" step="1" inputmode="numeric" value="${fichas || ''}">
+      <input type="number" class="tipo-fichas" placeholder="Fichas" title="Montante de fichas desta entrada" min="0" step="1" inputmode="numeric" value="${escapeHtml(fichas || '')}">
     `;
 
     const inputTotal = div.querySelector('.tipo-total');
@@ -639,10 +619,8 @@
     const spanPrize = div.querySelector('.tipo-prize');
 
     function recalcular() {
-      const total = parseFloat(inputTotal.value) || 0;
-      const rake = parseFloat(inputRake.value) || 0;
-      const prize = Math.max(total - rake, 0);
-      spanPrize.textContent = `R$ ${prize.toFixed(2)}`;
+      const prizeCent = Math.max(paraCentavos(inputTotal.value) - paraCentavos(inputRake.value), 0);
+      spanPrize.textContent = formatarMoeda(deCentavos(prizeCent));
     }
 
     inputTotal.addEventListener('input', recalcular);
@@ -653,6 +631,8 @@
     document.getElementById(containerId).appendChild(div);
   }
 
+  // Lê os tipos marcados. Valores em reais arredondados a centavos; o prêmio
+  // (valor − rake) é calculado de novo pelo banco (criar_torneio).
   function lerLinhasTiposPagamento(containerId) {
 
     const linhas = Array.from(document.querySelectorAll(`#${containerId} .linha-tipo-pagamento`));
@@ -661,25 +641,39 @@
       .map((linha, index) => {
 
         const tipoNome = linha.dataset.tipoNome;
-        const total = parseFloat(linha.querySelector('.tipo-total').value) || 0;
+        const totalCent = paraCentavos(linha.querySelector('.tipo-total').value);
         const inputRake = linha.querySelector('.tipo-rake');
-        const rake = inputRake ? (parseFloat(inputRake.value) || 0) : 0;
+        const rakeCent = inputRake ? paraCentavos(inputRake.value) : 0;
         const ehBounty = linha.dataset.tipoChave === 'bounty';
         const checkAtivo = linha.querySelector('.tipo-ativo');
         const inputFichas = linha.querySelector('.tipo-fichas');
 
         return {
           tipo: tipoNome,
-          valor_total: total,
-          valor_rake: rake,
-          valor_prize: ehBounty ? 0 : Math.max(total - rake, 0),
+          valor_total: deCentavos(totalCent),
+          valor_rake: deCentavos(rakeCent),
+          valor_prize: ehBounty ? 0 : deCentavos(Math.max(totalCent - rakeCent, 0)),
           ordem: index,
-          ...(inputFichas ? { fichas: Math.max(parseInt(inputFichas.value, 10) || 0, 0) } : {}),
-          _ativo: checkAtivo ? checkAtivo.checked : total > 0
+          fichas: inputFichas ? Math.max(parseInt(inputFichas.value, 10) || 0, 0) : 0,
+          _ativo: checkAtivo ? checkAtivo.checked : totalCent > 0
         };
       })
       .filter(t => t.tipo && t._ativo)
       .map(({ _ativo, ...t }) => t);
+  }
+
+  // Mesmas regras do banco (criar_torneio): mensagem já na etapa 1.
+  function problemaNosTipos(tipos) {
+
+    if (tipos.length === 0) return 'Adicione ao menos um tipo de pagamento com valor';
+
+    const invalido = tipos.find(t => t.valor_total < 0 || t.valor_total > 1000000 || t.valor_rake < 0);
+    if (invalido) return `${invalido.tipo}: o valor tem que ser de R$ 0 a R$ 1.000.000,00.`;
+
+    const rakeAlto = tipos.find(t => t.valor_rake > t.valor_total);
+    if (rakeAlto) return `${rakeAlto.tipo}: o rake não pode ser maior que o valor.`;
+
+    return null;
   }
 
   function obterProximoNomeTorneio() {
@@ -703,9 +697,44 @@
     return `${prefixo}${maiorNumero + 1}`;
   }
 
-  function abrirModalNovoTorneio() {
+  async function garantirEstruturas() {
 
-    if (!adminLiberado) return;
+    if (estruturasCarregadas) return true;
+
+    const [resPremiacao, resBlinds] = await Promise.all([
+      client.from('premiacao_estruturas').select('id,nome').order('id', { ascending: true }),
+      client.from('estruturas_blinds').select('id,nome,niveis').order('id', { ascending: true })
+    ]);
+
+    if (resPremiacao.error || resBlinds.error) {
+      console.error(resPremiacao.error || resBlinds.error);
+      await mostrarAlerta('Não foi possível carregar as estruturas de premiação e de blinds. Confira a internet e tente de novo.');
+      return false;
+    }
+
+    estruturasPremiacao = resPremiacao.data || [];
+    estruturasBlinds = resBlinds.data || [];
+    estruturasCarregadas = true;
+
+    return true;
+  }
+
+  let abrindoNovoTorneio = false;
+
+  async function abrirModalNovoTorneio() {
+
+    if (!adminLiberado || abrindoNovoTorneio) return;
+
+    abrindoNovoTorneio = true;
+
+    try {
+      if (!await garantirEstruturas()) return;
+    } finally {
+      abrindoNovoTorneio = false;
+    }
+
+    // Chave nova a cada abertura: o mesmo torneio nunca é criado duas vezes.
+    chaveNovoTorneio = gerarChaveOperacao();
 
     document.getElementById('novoTorneioNome').value = obterProximoNomeTorneio();
 
@@ -743,7 +772,7 @@
     const select = document.getElementById(id);
 
     select.innerHTML = '<option value="">Nenhuma selecionada</option>' +
-      itens.map(e => `<option value="${e.id}">${escapeHtml(rotulo(e))}</option>`).join('');
+      itens.map(e => `<option value="${escapeHtml(e.id)}">${escapeHtml(rotulo(e))}</option>`).join('');
 
     select.value = itens.some(e => e.id === Number(selecionadoId)) ? String(selecionadoId) : '';
   }
@@ -773,6 +802,8 @@
 
   function voltarEtapaNovoTorneio() {
 
+    if (criandoTorneio) return;
+
     if (etapaNovoTorneio === 1) {
       fecharModalNovoTorneio();
       return;
@@ -783,6 +814,8 @@
 
   async function avancarEtapaNovoTorneio() {
 
+    if (criandoTorneio) return;
+
     if (etapaNovoTorneio === 1) {
 
       if (!document.getElementById('novoTorneioNome').value.trim()) {
@@ -790,8 +823,10 @@
         return;
       }
 
-      if (lerLinhasTiposPagamento('linhasTiposPagamento').length === 0) {
-        await mostrarAlerta('Adicione ao menos um tipo de pagamento com valor');
+      const problema = problemaNosTipos(lerLinhasTiposPagamento('linhasTiposPagamento'));
+
+      if (problema) {
+        await mostrarAlerta(problema);
         return;
       }
     }
@@ -809,12 +844,28 @@
     return valor === '' ? null : Math.max(parseInt(valor, 10) || 0, 0);
   }
 
+  // Trava da criação: o botão fica desabilitado de verdade (a classe
+  // .disabled só bloqueava o mouse; Enter no botão criava outro torneio).
+  let criandoTorneio = false;
+  let chaveNovoTorneio = null;
+
+  function travarCriacao(travar) {
+    criandoTorneio = travar;
+    ['btnWizardAvancar', 'btnWizardVoltar'].forEach(id => {
+      const btn = document.getElementById(id);
+      btn.disabled = travar;
+      btn.classList.toggle('disabled', travar);
+    });
+  }
+
   async function confirmarNovoTorneio() {
+
+    if (criandoTorneio) return;
 
     const nome = document.getElementById('novoTorneioNome').value.trim();
     const tipos = lerLinhasTiposPagamento('linhasTiposPagamento');
 
-    if (!nome || tipos.length === 0) {
+    if (!nome || problemaNosTipos(tipos)) {
       await mostrarAlerta('Volte à primeira etapa e confira o nome e os valores');
       return;
     }
@@ -828,63 +879,96 @@
 
     const torneioAtualExistente = todosTorneios.find(t => t.id === torneioAtualId);
 
-    if (torneioAtualExistente && torneioAtualExistente.status !== 'encerrado') {
-      if (!await mostrarConfirm(`Já existe o torneio "${torneioAtualExistente.nome}" em andamento. Iniciar um novo torneio agora?`)) {
+    travarCriacao(true);
+
+    try {
+
+      if (torneioAtualExistente && torneioAtualExistente.status !== 'encerrado') {
+        if (!await mostrarConfirm(`Já existe o torneio "${torneioAtualExistente.nome}" em andamento. Iniciar um novo torneio agora?`)) {
+          return;
+        }
+      }
+
+      const dados = {
+        nome,
+        premiacaoId: estruturaPremiacaoId ? Number(estruturaPremiacaoId) : null,
+        blindsId: estruturaBlindsId ? Number(estruturaBlindsId) : null,
+        arredondamento,
+        limiteRebuy,
+        limiteAddon,
+        tipos
+      };
+
+      const { data, error } = await client.rpc('criar_torneio', {
+        p_nome: dados.nome,
+        p_premiacao_estrutura_id: dados.premiacaoId,
+        p_estrutura_blinds_id: dados.blindsId,
+        p_arredondamento: dados.arredondamento,
+        p_limite_rebuy: dados.limiteRebuy,
+        p_limite_addon: dados.limiteAddon,
+        p_valores: dados.tipos.map(({ valor_prize, ...t }) => t),
+        p_chave: chaveNovoTorneio
+      });
+
+      if (funcaoAusente(error)) {
+        // Banco ainda sem o sql/026: caminho antigo (três gravações).
+        if (await criarTorneioSemFuncao(dados)) window.location.href = 'diretor.html';
         return;
       }
+
+      if (error) {
+        console.error(error);
+        await mostrarAlerta(erroDeRede(error)
+          ? 'A internet falhou ao criar o torneio. Toque em "Criar Torneio" de novo: ele não será criado duas vezes.'
+          : mensagemErroBanco(error, 'Erro ao criar torneio'));
+        return;
+      }
+
+      if (!data?.torneio_id) {
+        await mostrarAlerta('Erro ao criar torneio');
+        return;
+      }
+
+      window.location.href = 'diretor.html';
+
+    } finally {
+      travarCriacao(false);
     }
+  }
 
-    const btn = document.getElementById('btnWizardAvancar');
-    btn.classList.add('disabled');
+  // Caminho antigo, só enquanto o banco não tem o sql/026.
+  async function criarTorneioSemFuncao(dados) {
 
-    const dadosTorneio = {
-      nome,
-      status: 'aberto',
-      premiacao_estrutura_id: estruturaPremiacaoId ? Number(estruturaPremiacaoId) : null,
-      estrutura_blinds_id: estruturaBlindsId ? Number(estruturaBlindsId) : null,
-      arredondamento_premiacao: arredondamento
-    };
-
-    let { data: torneioCriado, error: erroTorneio } = await client
+    const { data: torneioCriado, error: erroTorneio } = await client
       .from('torneios')
-      .insert([{ ...dadosTorneio, limite_rebuy: limiteRebuy, limite_addon: limiteAddon }])
+      .insert([{
+        nome: dados.nome,
+        status: 'aberto',
+        premiacao_estrutura_id: dados.premiacaoId,
+        estrutura_blinds_id: dados.blindsId,
+        arredondamento_premiacao: dados.arredondamento,
+        limite_rebuy: dados.limiteRebuy,
+        limite_addon: dados.limiteAddon
+      }])
       .select()
       .single();
 
-    // Banco ainda sem as colunas de limite (sql/005): cria sem os limites e avisa.
-    let avisoLimites = false;
-
-    if (erroTorneio && /limite_rebuy|limite_addon/.test(erroTorneio.message || '')) {
-      ({ data: torneioCriado, error: erroTorneio } = await client.from('torneios').insert([dadosTorneio]).select().single());
-      avisoLimites = limiteRebuy !== null || limiteAddon !== null;
-    }
-
     if (erroTorneio) {
-      btn.classList.remove('disabled');
-      await mostrarAlerta('Erro ao criar torneio');
       console.error(erroTorneio);
-      return;
+      await mostrarAlerta('Erro ao criar torneio');
+      return false;
     }
 
-    const tiposComTorneio = tipos.map(t => ({ ...t, torneio_id: torneioCriado.id }));
-
-    let { error: erroValores } = await client
+    const { error: erroValores } = await client
       .from('torneio_valores')
-      .insert(tiposComTorneio);
-
-    // Banco ainda sem a coluna de fichas (sql/010): salva sem as fichas e avisa.
-    if (erroValores && /fichas/.test(erroValores.message || '')) {
-      ({ error: erroValores } = await client.from('torneio_valores').insert(tiposComTorneio.map(({ fichas, ...t }) => t)));
-      if (!erroValores && tiposComTorneio.some(t => t.fichas > 0)) {
-        await mostrarAlerta('Torneio criado, mas as fichas não foram salvas. Rode o arquivo sql/010_fichas_torneio.sql no Supabase para ativar fichas, Chip Count e Avg Stack.');
-      }
-    }
+      .insert(dados.tipos.map(t => ({ ...t, torneio_id: torneioCriado.id })));
 
     if (erroValores) {
-      btn.classList.remove('disabled');
-      await mostrarAlerta('Erro ao salvar tipos de pagamento');
       console.error(erroValores);
-      return;
+      // Não deixa um torneio aberto sem valores para trás.
+      await client.from('torneios').delete().eq('id', torneioCriado.id);
+      await mostrarAlerta('Erro ao salvar os tipos de pagamento. O torneio não foi criado; tente de novo.');
+      return false;
     }
 
     const { error: erroConfig } = await client
@@ -892,37 +976,10 @@
       .update({ torneio_atual_id: torneioCriado.id })
       .eq('id', 1);
 
-    if (erroConfig) {
-      console.error(erroConfig);
-    }
+    if (erroConfig) console.error(erroConfig);
 
-    btn.classList.remove('disabled');
-
-    if (avisoLimites) {
-      await mostrarAlerta('Torneio criado, mas os limites não foram salvos. Rode o arquivo sql/005_padroes_e_limites.sql no Supabase.');
-    }
-
-    console.log('Torneio criado:', torneioCriado.id);
-
-    window.location.href = 'diretor.html';
+    return true;
   }
-
-  document.addEventListener('keydown', function(e) {
-
-    if (e.key !== 'Escape') return;
-
-    if (document.getElementById('modalConfirm').classList.contains('aberto')) {
-      responderConfirm(false);
-      return;
-    }
-
-    if (document.getElementById('modalAlerta').classList.contains('aberto')) {
-      confirmarAlerta();
-      return;
-    }
-
-    fecharModalNovoTorneio();
-  });
 
   // Menu "Torneios": com um único torneio ativo, abre direto no Diretor.
   // Com zero ou mais de um, mostra a seleção. O "voltar" do Diretor usa
@@ -931,23 +988,23 @@
 
     if (new URLSearchParams(location.search).has('lista')) return false;
 
-    const { data: torneiosDB, error } = await client.from('torneios').select('id,status');
+    const { data: torneiosDB, error } = await client.from('torneios').select('id,status').neq('status', 'encerrado');
 
     if (error) return false;
 
-    const ativos = (torneiosDB || []).filter(t => (t.status || 'aberto') !== 'encerrado');
+    const ativos = torneiosDB || [];
 
     if (ativos.length !== 1) return false;
 
-    const { data: configuracaoDB } = await client
+    const { data: configuracaoDB, error: erroConfig } = await client
       .from('configuracoes')
       .select('torneio_atual_id')
       .eq('id', 1)
-      .single();
+      .maybeSingle();
+
+    if (erroConfig) return false;
 
     if (String(configuracaoDB?.torneio_atual_id) !== String(ativos[0].id)) {
-
-      if (!adminLiberado) return false;
 
       const { error: erroSelecao } = await client
         .from('configuracoes')
