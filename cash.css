@@ -59,6 +59,7 @@
 .cg-badge.devolucao { background: var(--tint-verde); color: var(--tx-verde); }
 .cg-badge.rake { background: var(--tint-azul); color: var(--tx-azul); }
 .cg-badge.caixinha { background: var(--tint-indigo); color: var(--tx-indigo); }
+.cg-badge.jackpot { background: var(--tint-ambar); color: var(--tx-ambar); }
 .cg-badge.pago { background: var(--tint-verde); color: var(--tx-verde); }
 
 /* ---- Mesa: cabeçalho ---- */
@@ -78,7 +79,7 @@
   background: var(--superficie-3); color: var(--texto-2); box-shadow: none; text-decoration: none;
 }
 
-.cg-icone-btn.perigo { background: #dc2626; color: #fff; }
+.cg-icone-btn.perigo { background: var(--destaque); color: #fff; }
 .cg-acoes-topo { display: flex; gap: 8px; align-items: center; }
 
 /* ---- KPIs ---- */
@@ -119,7 +120,7 @@
 
 .cg-aba .cg-ico { width: 17px; height: 17px; }
 .cg-aba:hover { background: var(--hover); color: var(--texto); transform: none; box-shadow: none; }
-.cg-aba.ativa { background: #2563eb; color: #fff; box-shadow: 0 4px 12px rgba(37,99,235,.28); }
+.cg-aba.ativa { background: var(--azul); color: #fff; box-shadow: 0 4px 12px rgba(37,99,235,.28); }
 .cg-painel { display: none; }
 .cg-painel.ativo { display: block; }
 
@@ -176,20 +177,9 @@
 .cg-obs { color: var(--apagado); font-size: 13px; font-style: italic; }
 .cg-duracao { display: block; color: var(--tx-ambar); font-size: 12px; font-weight: 700; }
 
-/* ---- Rake / Caixinha ---- */
-
-.cg-form-linha { display: flex; gap: 10px; flex-wrap: wrap; align-items: flex-start; }
-.cg-form-linha > * { margin-bottom: 0; }
-.cg-form-linha .cg-campo { flex: 1 1 160px; }
-.cg-form-linha .cg-campo-largo { flex: 2 1 220px; }
-.cg-form-linha button { min-height: 44px; }
-.cg-total-linha { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin: 16px 0 6px; font-size: 14px; color: var(--apagado); }
-.cg-total-linha strong { font-size: 18px; color: var(--texto); font-variant-numeric: tabular-nums; }
 .cg-dica { color: var(--apagado); font-size: 13px; margin: 8px 0 0; }
 
 /* ---- Financeiro (rake, caixinha, jackpot) ---- */
-
-.cg-badge.jackpot { background: var(--tint-ambar); color: var(--tx-ambar); }
 
 .cg-fin-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; align-items: start; }
 .cg-fin-grid > .card { margin: 0; }
@@ -235,9 +225,9 @@
 .cg-fin-lanc > strong { white-space: nowrap; font-size: 14px; font-variant-numeric: tabular-nums; }
 
 .cg-fin-desfazer {
-  width: 36px; height: 36px; min-height: 36px; padding: 0; flex: 0 0 auto;
+  width: 40px; height: 40px; min-height: 40px; padding: 0; flex: 0 0 auto;
   display: inline-grid; place-items: center; border-radius: 10px;
-  background: transparent; color: #dc2626; box-shadow: none;
+  background: transparent; color: var(--tx-vermelho); box-shadow: none;
 }
 
 .cg-fin-desfazer .cg-ico { width: 17px; height: 17px; }
@@ -255,7 +245,8 @@
 .cg-fin-mov.entrada span, .cg-fin-mov.entrada strong { color: var(--tx-verde); }
 .cg-fin-mov.saida { background: var(--tint-vermelho); margin-top: 4px; }
 .cg-fin-mov.saida span, .cg-fin-mov.saida strong { color: var(--tx-vermelho); }
-.cg-fin-mov.devolucao strong { color: #dc2626; }
+/* Visão do clube: devolução é saída de fichas (vermelho), ao contrário do badge. */
+.cg-fin-mov.devolucao strong { color: var(--tx-vermelho); }
 .cg-fin-mov.rake strong { color: var(--tx-azul); }
 .cg-fin-mov.caixinha strong { color: var(--tx-indigo); }
 .cg-fin-mov.jackpot strong { color: var(--tx-ambar); }
@@ -273,7 +264,8 @@
 
 .cg-fechamento { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 20px; align-items: start; }
 .cg-caixa { border: 1px solid var(--borda); border-radius: 12px; padding: 14px 16px; background: var(--superficie-2); }
-.cg-caixa h3 { font-size: 15px; margin: 0 0 10px; }
+.cg-caixa-titulo { font-size: 15px; }
+.cg-caixa + .cg-caixa-titulo { margin-top: 18px; }
 .cg-linha-valor { display: flex; justify-content: space-between; gap: 12px; padding: 5px 0; font-size: 14px; }
 .cg-linha-valor span { color: var(--texto-2); }
 .cg-linha-valor strong { font-variant-numeric: tabular-nums; white-space: nowrap; }
@@ -289,7 +281,7 @@
 .cg-btn-excluir {
   margin-top: 8px;
   background: transparent;
-  color: #dc2626;
+  color: var(--tx-vermelho);
   border: 1px solid currentColor;
   box-shadow: none;
 }
@@ -326,28 +318,12 @@
 
 .cg-busca-novo:hover { color: var(--texto); background: var(--hover); transform: none; box-shadow: none; }
 
-@media (max-width: 768px) {
-  .cg-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .cg-kpi-valor { font-size: 19px; }
-  .cg-fechamento { grid-template-columns: minmax(0, 1fr); }
-  .cg-cabecalho-titulo h1 { font-size: 20px; }
-  .cg-abas { flex-wrap: nowrap; }
-  .cg-abas-barra { display: block; }
-  .cg-abas { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); width: 100%; }
-  .cg-aba { flex-direction: column; justify-content: center; gap: 3px; padding: 6px 2px; min-height: 52px; font-size: 12px; }
-  .cg-fin-grid { grid-template-columns: minmax(0, 1fr); }
-  .cg-fin-nome span { display: none; }
-  .cg-fin-mov { font-size: 14px; }
-  .cg-grid-jogadores { grid-template-columns: minmax(0, 1fr); }
-  .cg-modal input, .cg-modal textarea, .cg-form-linha input, .cg-form-linha textarea { font-size: 16px; }
-}
-
 /* ---- Card de torneio (torneios.html) no formato do card de mesa ---- */
 .torneio-card-cg { cursor: pointer; }
 .torneio-card-cg.sem-acao { cursor: default; }
 .torneio-card-cg.sem-acao:hover { transform: none; box-shadow: none; }
-.torneio-card-cg:focus-visible { outline: 2px solid #dc2626; outline-offset: 2px; }
-.torneio-card-cg.atual { border-color: #dc2626; box-shadow: 0 0 0 1px rgba(220, 38, 38, .25); }
+.torneio-card-cg:focus-visible { outline: 2px solid var(--destaque); outline-offset: 2px; }
+.torneio-card-cg.atual { border-color: var(--destaque); box-shadow: 0 0 0 1px rgba(220, 38, 38, .25); }
 .torneio-card-badges { display: flex; gap: 6px; flex: 0 0 auto; }
 .cg-badge.torneio-atual { background: var(--tint-vermelho); color: var(--tx-vermelho); }
 .torneio-card-rodape { align-items: center; }
@@ -358,9 +334,11 @@
 }
 .torneio-card-cg:hover .torneio-card-acao { color: var(--texto); }
 
+/* Lixeira com área de toque de 40px sem aumentar a altura da linha
+   (as margens negativas compensam a altura extra). */
 .torneio-card-excluir {
-  display: inline-grid; place-items: center; width: 36px; height: 36px; min-height: 0; padding: 0;
-  margin-left: auto; border-radius: 8px; background: transparent; color: var(--apagado-2); box-shadow: none;
+  display: inline-grid; place-items: center; width: 40px; height: 40px; min-height: 0; padding: 0;
+  margin: -11px 0 -11px auto; border-radius: 8px; background: transparent; color: var(--apagado-2); box-shadow: none;
 }
 .torneio-card-excluir:hover { background: var(--tint-vermelho); color: var(--tx-vermelho); transform: none; box-shadow: none; }
 .torneio-card-excluir svg { width: 16px; height: 16px; }
@@ -369,11 +347,24 @@
 .torneio-card-rodape .torneio-card-acao:only-of-type, .torneio-card-rodape > span + .torneio-card-acao { margin-left: auto; }
 .torneio-card-cg .cg-mesa-linha .cg-badge { margin-left: auto; }
 .torneio-card-data { white-space: nowrap; }
-/* Lixeira com área de toque maior sem aumentar a altura da linha */
-.torneio-card-excluir { height: 32px; margin-top: -7px; margin-bottom: -7px; }
 
-/* ---- Celular: cards em 2 colunas, versão compacta ---- */
+/* ---- Celular ---- */
 @media (max-width: 768px) {
+  /* Mesa */
+  .cg-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .cg-kpi-valor { font-size: 19px; }
+  .cg-fechamento { grid-template-columns: minmax(0, 1fr); }
+  .cg-cabecalho-titulo h1 { font-size: 20px; }
+  .cg-abas-barra { display: block; }
+  .cg-abas { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); width: 100%; }
+  .cg-aba { flex-direction: column; justify-content: center; gap: 3px; padding: 6px 2px; min-height: 52px; font-size: 12px; }
+  .cg-fin-grid { grid-template-columns: minmax(0, 1fr); }
+  .cg-fin-nome span { display: none; }
+  .cg-fin-mov { font-size: 14px; }
+  .cg-grid-jogadores { grid-template-columns: minmax(0, 1fr); }
+  .cg-modal input, .cg-modal textarea { font-size: 16px; }
+
+  /* Cards de mesa e de torneio em 2 colunas, versão compacta */
   .grid-torneios .cg-mesa-card { padding: 10px; gap: 7px; border-radius: 12px; }
   .grid-torneios .cg-mesa-card:hover { transform: none; }
   .grid-torneios .cg-mesa-topo { flex-wrap: wrap; gap: 4px; }
@@ -390,6 +381,6 @@
   /* O card inteiro abre; o texto "Abrir ›" não cabe em 2 colunas */
   .grid-torneios .cg-mesa-acao { display: none; }
   .grid-torneios .torneio-card-cg .cg-mesa-linha .cg-badge { margin-left: 0; }
-  .grid-torneios .torneio-card-excluir { width: 32px; height: 28px; margin-left: auto; }
+  .grid-torneios .torneio-card-excluir { width: 40px; height: 40px; margin: -13px -6px -13px auto; }
   .grid-torneios .lista-vazia { grid-column: 1 / -1; }
 }

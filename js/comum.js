@@ -1,14 +1,95 @@
 /*
  * Funções compartilhadas entre as páginas (cash game, diretor, jogadores).
  *
- * Usa as variáveis/funções globais que cada página já define:
- *   client (js/supabase.js), escapeHtml, mostrarAlerta, mostrarConfirm
+ * Usa o client de js/supabase.js. Traz versões únicas de escapeHtml,
+ * mostrarAlerta e mostrarConfirm (a página pode declarar a sua, que vale
+ * no lugar desta).
  *
  * Dinheiro: some sempre em centavos inteiros (paraCentavos / deCentavos).
  * Somar valores em reais direto no JavaScript acumula erro (0,1 + 0,2 =
  * 0,30000000000000004) e arredondar com Math.round(x * 100) / 100 erra
  * meio centavo (1,005 vira 1,00).
  */
+
+// ---------------------------------------------------------------------------
+// Texto seguro e janelas de aviso
+// ---------------------------------------------------------------------------
+// Versão única para todas as páginas. As páginas que ainda declaram a sua
+// (próximos blocos da auditoria) continuam com a própria: a declaração da
+// página vem depois e substitui esta.
+// Janelas: #modalAlerta / #alertaMensagem e #modalConfirm / #confirmMensagem.
+
+function escapeHtml(valor) {
+  return String(valor ?? '').replace(/[&<>"']/g, (c) => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+  }[c]));
+}
+
+const dialogosPendentes = { alerta: null, confirm: null };
+
+function mostrarAlerta(mensagem) {
+  // Aviso novo por cima de outro: o anterior conta como lido. Sem isso, quem
+  // esperava pelo primeiro ficava parado para sempre.
+  confirmarAlerta();
+  return new Promise(resolve => {
+    document.getElementById('alertaMensagem').textContent = mensagem;
+    document.getElementById('modalAlerta').classList.add('aberto');
+    dialogosPendentes.alerta = resolve;
+  });
+}
+
+function confirmarAlerta() {
+  document.getElementById('modalAlerta')?.classList.remove('aberto');
+  const resolver = dialogosPendentes.alerta;
+  dialogosPendentes.alerta = null;
+  if (resolver) resolver();
+}
+
+function mostrarConfirm(mensagem) {
+  // Pergunta nova por cima de outra: a anterior conta como "Cancelar".
+  responderConfirm(false);
+  return new Promise(resolve => {
+    document.getElementById('confirmMensagem').textContent = mensagem;
+    document.getElementById('modalConfirm').classList.add('aberto');
+    dialogosPendentes.confirm = resolve;
+  });
+}
+
+function responderConfirm(valor) {
+  document.getElementById('modalConfirm')?.classList.remove('aberto');
+  const resolver = dialogosPendentes.confirm;
+  dialogosPendentes.confirm = null;
+  if (resolver) resolver(valor);
+}
+
+// ---------------------------------------------------------------------------
+// Erros do banco
+// ---------------------------------------------------------------------------
+
+// A função (RPC) ainda não existe no banco: o arquivo sql/ que a cria ainda
+// não foi rodado. A tela usa o caminho antigo enquanto isso.
+function funcaoAusente(error) {
+  return !!error && (error.code === 'PGRST202' || error.code === '42883');
+}
+
+// Recusas das funções e gatilhos do Cash Game (sql/024) em português.
+const MENSAGENS_ERRO_BANCO = {
+  MESA_ENCERRADA: 'Esta mesa de cash já foi encerrada. Para alterar, reabra a mesa.',
+  MESA_NAO_ENCONTRADA: 'Esta mesa não existe mais.',
+  MESA_ATIVA: 'Encerre a mesa antes de excluir.',
+  NAO_SENTADO: 'Este jogador não está mais sentado na mesa (mudou em outro aparelho).',
+  FICHAS_INSUFICIENTES: 'O valor é maior que as fichas na mesa (mudou em outro aparelho).',
+  JOGADORES_SENTADOS: 'Ainda há jogadores sentados. Levante todos antes de encerrar.',
+  FICHAS_NA_MESA: 'As fichas da mesa não estão zeradas. Confira os lançamentos antes de encerrar.',
+  TEM_MOVIMENTACOES: 'Esta mesa tem movimentações e não pode ser excluída.'
+};
+
+// Mensagem para o operador: recusa conhecida do banco ou a padrão.
+function mensagemErroBanco(error, padrao) {
+  const texto = String(error?.message || '');
+  const codigo = Object.keys(MENSAGENS_ERRO_BANCO).find(c => texto.startsWith(c));
+  return codigo ? MENSAGENS_ERRO_BANCO[codigo] : padrao;
+}
 
 // ---------------------------------------------------------------------------
 // Consultas sem o limite de 1000 linhas do Supabase
@@ -200,8 +281,19 @@ function iniciarRealtimeRobusto({ nome, tabelas, aoMudar, intervaloSeguranca = 3
 
     if (anterior) client.removeChannel(anterior);
 
-    tabelas.forEach(tabela => {
-      canal.on('postgres_changes', { event: '*', schema: 'public', table: tabela }, avisarMudanca);
+    // Tabela: nome ('jogadores') ou { tabela, filtro } (ex.: 'mesa_id=eq.<id>')
+    // para só ouvir as linhas de interesse. O Supabase não filtra exclusões:
+    // elas são ouvidas sem filtro (são raras, ex.: Desfazer).
+    tabelas.forEach(item => {
+      const tabela = typeof item === 'string' ? item : item.tabela;
+      const filtro = typeof item === 'string' ? null : item.filtro;
+      if (!filtro) {
+        canal.on('postgres_changes', { event: '*', schema: 'public', table: tabela }, avisarMudanca);
+        return;
+      }
+      canal.on('postgres_changes', { event: 'INSERT', schema: 'public', table: tabela, filter: filtro }, avisarMudanca);
+      canal.on('postgres_changes', { event: 'UPDATE', schema: 'public', table: tabela, filter: filtro }, avisarMudanca);
+      canal.on('postgres_changes', { event: 'DELETE', schema: 'public', table: tabela }, avisarMudanca);
     });
 
     canal.subscribe(status => {
@@ -1302,7 +1394,7 @@ async function desfazerMovCentral(id) {
     .select('id');
 
   if (error) {
-    await mostrarAlerta('Erro ao desfazer movimentação');
+    await mostrarAlerta(mensagemErroBanco(error, 'Erro ao desfazer movimentação'));
     console.error(error);
     return;
   }
@@ -1393,7 +1485,7 @@ async function restaurarMovCentral(idLog) {
   }
 
   if (error) {
-    await mostrarAlerta('Erro ao restaurar movimentação');
+    await mostrarAlerta(mensagemErroBanco(error, 'Erro ao restaurar movimentação'));
     console.error(error);
     return;
   }
