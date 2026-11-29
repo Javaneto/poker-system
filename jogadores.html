@@ -196,16 +196,83 @@
       overflow-y: auto;
     }
 
+    .sessao-bloco {
+      border-bottom: 1px solid var(--borda);
+    }
+
+    .sessao-bloco:last-of-type { border-bottom: none; }
+
     .sessao-jog {
       display: flex;
       align-items: center;
       justify-content: space-between;
       gap: 10px;
+      width: 100%;
+      min-height: 48px;
       padding: 12px 4px;
+      background: none;
+      box-shadow: none;
+      border-radius: 0;
+      color: inherit;
+      font: inherit;
+      text-align: left;
+      cursor: pointer;
+    }
+
+    .sessao-jog:hover { background: var(--superficie-3); }
+
+    .sessao-jog-seta {
+      color: var(--apagado);
+      transition: transform .15s;
+      flex-shrink: 0;
+    }
+
+    .sessao-jog[aria-expanded="true"] .sessao-jog-seta { transform: rotate(90deg); }
+
+    .sessao-itens {
+      margin: 0 0 10px;
+      border: 1px solid var(--borda);
+      border-radius: 10px;
+      overflow: hidden;
+    }
+
+    .sessao-item {
+      display: grid;
+      grid-template-columns: 78px 1fr auto;
+      align-items: center;
+      gap: 10px;
+      padding: 10px 12px;
       border-bottom: 1px solid var(--borda);
     }
 
-    .sessao-jog:last-child { border-bottom: none; }
+    .sessao-item:last-child { border-bottom: none; }
+
+    .sessao-item-data {
+      color: var(--apagado);
+      font-size: 12px;
+      line-height: 1.35;
+    }
+
+    .sessao-item-info strong { display: block; font-size: 14px; }
+
+    .sessao-item-info span {
+      color: var(--apagado);
+      font-size: 12px;
+    }
+
+    .sessao-item-valor {
+      font-weight: 800;
+      text-align: right;
+      white-space: nowrap;
+    }
+
+    .sessao-item-valor.apagado { color: var(--apagado-2); }
+
+    .sessao-itens-msg {
+      padding: 10px 12px;
+      color: var(--apagado);
+      font-size: 13px;
+    }
 
     .sessao-jog-data {
       color: var(--apagado);
@@ -1016,7 +1083,9 @@
     const assinatura = [res.qtdMovs, res.qtdAbertas, res.saldoGeral, res.saldoAberto, res.sessoesCash, res.torneios, res.ultima].join('|');
 
     if (cacheDetalhe.jogadorId !== String(j.id) || cacheDetalhe.assinatura !== assinatura) {
-      cacheDetalhe = { jogadorId: String(j.id), assinatura, sessoes: null, temMaisSessoes: false, movs: null };
+      // Mesmo jogador com dados novos: as sessões que estavam abertas continuam abertas.
+      const expandidas = reabrindo && cacheDetalhe.jogadorId === String(j.id) ? cacheDetalhe.expandidas : new Set();
+      cacheDetalhe = { jogadorId: String(j.id), assinatura, sessoes: null, temMaisSessoes: false, movs: null, itens: new Map(), expandidas, ordemChaves: [] };
     }
 
     if (!reabrindo) abaDetalhe = 'sessoes';
@@ -1030,7 +1099,7 @@
 
   const SESSOES_POR_PAGINA = 20;
   let abaDetalhe = 'sessoes';
-  let cacheDetalhe = { jogadorId: null, assinatura: null, sessoes: null, temMaisSessoes: false, movs: null };
+  let cacheDetalhe = { jogadorId: null, assinatura: null, sessoes: null, temMaisSessoes: false, movs: null, itens: new Map(), expandidas: new Set(), ordemChaves: [] };
 
   // Cada aba só busca no banco quando é aberta, e uma vez por jogador.
   function mostrarAbaDetalhe(aba) {
@@ -1053,19 +1122,144 @@
     else renderizarMovsDetalhe(jogadorDetalhe, res);
   }
 
-  function htmlSessaoJogador({ data, etiqueta, classeEtiqueta, valor }) {
+  const ICONE_SETA_SESSAO = '<svg class="sessao-jog-seta" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>';
+
+  function textoValorSinal(valor) {
+    return Math.abs(valor) < 0.005 ? formatarMoeda(0) : (valor < 0 ? '-' : '') + formatarMoeda(Math.abs(valor));
+  }
+
+  // chave: 'aberta' (sessão em andamento) ou o sessao_finalizada_em da sessão.
+  function htmlSessaoJogador({ chave, data, etiqueta, classeEtiqueta, valor }) {
     const zerado = Math.abs(valor) < 0.005;
     const classeValor = zerado ? '' : (valor > 0 ? 'positivo' : 'negativo');
-    const texto = zerado ? formatarMoeda(0) : (valor < 0 ? '-' : '') + formatarMoeda(Math.abs(valor));
+    const aberta = cacheDetalhe.expandidas.has(chave);
+    const idItens = 'sessaoItens' + (cacheDetalhe.ordemChaves.push(chave) - 1);
     return `
-      <div class="sessao-jog">
-        <span class="sessao-jog-data">${data}</span>
-        <div class="sessao-jog-direita">
-          <span class="situacao ${classeEtiqueta}">${etiqueta}</span>
-          <strong class="sessao-jog-valor ${classeValor}">${texto}</strong>
-        </div>
+      <div class="sessao-bloco">
+        <button type="button" class="sessao-jog" aria-expanded="${aberta}" aria-controls="${idItens}" data-chave="${escapeHtml(chave)}" onclick="alternarItensSessao(this)">
+          <span class="sessao-jog-data">${data}</span>
+          <span class="sessao-jog-direita">
+            <span class="situacao ${classeEtiqueta}">${etiqueta}</span>
+            <strong class="sessao-jog-valor ${classeValor}">${textoValorSinal(valor)}</strong>
+            ${ICONE_SETA_SESSAO}
+          </span>
+        </button>
+        <div id="${idItens}" class="sessao-itens${aberta ? '' : ' oculto'}">${aberta ? htmlItensSessao(chave) : ''}</div>
       </div>
     `;
+  }
+
+  // Valor com o sinal do efeito no resultado do jogador (mesma conta do saldo):
+  // entrada fiado tira, saída e pagamento do jogador somam.
+  function htmlItemSessao(m) {
+
+    const valor = Number(m.valor || 0);
+    const ehTorneio = m.torneio_id != null;
+    let titulo;
+    let detalhe = [];
+    let efeito;
+    let apagado = false;
+
+    if (m.tipo === 'Pagamento') {
+      titulo = ['Cobrança', 'Dívida'].includes(m.modalidade) ? 'Cobrança' : (valor < 0 ? 'Pago ao jogador' : 'Pagamento do jogador');
+      efeito = valor;
+    } else if (m.tipo === 'Saída') {
+      titulo = `Saída (${ehTorneio ? 'torneio' : 'cash'})`;
+      efeito = valor;
+    } else {
+      const tipo = ehTorneio && m.tipo_registro && m.tipo_registro !== m.tipo ? m.tipo_registro : m.tipo;
+      titulo = `${tipo} (${ehTorneio ? 'torneio' : 'cash'})`;
+      detalhe.push(m.pago ? 'pago na hora' : 'fiado');
+      efeito = -valor;
+      apagado = !!m.pago; // pago na hora: não mexe no saldo
+    }
+
+    if (m.observacao) detalhe.push('Obs: ' + m.observacao);
+
+    const d = new Date(m.data);
+    const classe = apagado || Math.abs(efeito) < 0.005 ? 'apagado' : (efeito > 0 ? 'positivo' : 'negativo');
+
+    return `
+      <div class="sessao-item">
+        <span class="sessao-item-data">${d.toLocaleDateString('pt-BR')}<br>${d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}</span>
+        <span class="sessao-item-info">
+          <strong>${escapeHtml(titulo)} ${formatarMoeda(Math.abs(valor))}</strong>
+          ${detalhe.length ? `<span>${escapeHtml(detalhe.join(' · '))}</span>` : ''}
+        </span>
+        <strong class="sessao-item-valor ${classe}">${textoValorSinal(efeito)}</strong>
+      </div>
+    `;
+  }
+
+  function htmlItensSessao(chave) {
+    const itens = cacheDetalhe.itens.get(chave);
+    if (itens === undefined) return '<p class="sessao-itens-msg">Carregando...</p>';
+    if (itens === null) return '<p class="sessao-itens-msg">Não foi possível carregar os lançamentos.</p>';
+    if (!itens.length) return '<p class="sessao-itens-msg">Sessão sem lançamentos.</p>';
+    return itens.map(htmlItemSessao).join('');
+  }
+
+  // Lançamentos da sessão: buscados só ao tocar nela, uma vez por sessão
+  // (guardados até o resumo do jogador mudar), só as colunas usadas.
+  async function alternarItensSessao(botao) {
+
+    const chave = botao.dataset.chave;
+    const div = document.getElementById(botao.getAttribute('aria-controls'));
+    const abrir = botao.getAttribute('aria-expanded') !== 'true';
+
+    botao.setAttribute('aria-expanded', String(abrir));
+    div.classList.toggle('oculto', !abrir);
+
+    if (!abrir) {
+      cacheDetalhe.expandidas.delete(chave);
+      return;
+    }
+
+    cacheDetalhe.expandidas.add(chave);
+
+    if (cacheDetalhe.itens.get(chave)) {
+      div.innerHTML = htmlItensSessao(chave);
+      return;
+    }
+
+    cacheDetalhe.itens.delete(chave); // tenta de novo se a última falhou
+    div.innerHTML = htmlItensSessao(chave);
+
+    carregarItensSessao(chave);
+  }
+
+  async function carregarItensSessao(chave) {
+
+    if (!jogadorDetalhe) return;
+    cacheDetalhe.buscando = cacheDetalhe.buscando || new Set();
+    if (cacheDetalhe.buscando.has(chave)) return; // já está buscando
+    cacheDetalhe.buscando.add(chave);
+
+    const j = jogadorDetalhe;
+    const cache = cacheDetalhe;
+
+    let consulta = client
+      .from('movimentacoes')
+      .select('id,tipo,tipo_registro,modalidade,valor,pago,data,observacao,torneio_id')
+      .eq('jogador_id', j.id);
+
+    consulta = chave === 'aberta'
+      ? consulta.is('sessao_finalizada_em', null)
+      : consulta.eq('sessao_finalizada_em', chave);
+
+    const { data, error } = await consulta.order('data', { ascending: false }).limit(500);
+
+    cache.buscando.delete(chave);
+    if (error) console.error(error);
+
+    if (cache !== cacheDetalhe) return; // trocou de jogador ou os dados mudaram
+
+    cache.itens.set(chave, error ? null : (data || []));
+
+    const atual = document.querySelector(`#detalheSessoes .sessao-jog[data-chave="${CSS.escape(chave)}"]`);
+    if (atual && atual.getAttribute('aria-expanded') === 'true') {
+      document.getElementById(atual.getAttribute('aria-controls')).innerHTML = htmlItensSessao(chave);
+    }
   }
 
   // Sessões finalizadas: uma linha pronta por sessão (visão relatorio_sessoes,
@@ -1103,9 +1297,11 @@
     if (abaDetalhe !== 'sessoes') return;
 
     const linhas = [];
+    cacheDetalhe.ordemChaves = [];
 
     if (res.qtdAbertas > 0) {
       linhas.push(htmlSessaoJogador({
+        chave: 'aberta',
         data: 'Em aberto agora',
         etiqueta: 'Em jogo',
         classeEtiqueta: 'situacao-jogo',
@@ -1117,6 +1313,7 @@
       const valor = Number(s.resultado || 0);
       const zerada = Math.abs(valor) < 0.005;
       linhas.push(htmlSessaoJogador({
+        chave: String(s.sessao_finalizada_em),
         data: `Finalizada em ${formatarDataHora(s.sessao_finalizada_em)}`,
         etiqueta: zerada ? 'Quitada' : (valor > 0 ? 'Crédito' : 'Pendente'),
         classeEtiqueta: zerada ? 'situacao-ok' : (valor > 0 ? 'situacao-credito' : 'situacao-deve'),
@@ -1129,6 +1326,12 @@
         ? '<button type="button" class="btn-gray btn-mais-sessoes" onclick="carregarMaisSessoesDetalhe(this)">Ver mais sessões</button>'
         : '')
       : '<p style="color:var(--apagado);">Nenhuma sessão.</p>';
+
+    // Sessões que continuaram abertas depois de dados novos: recarrega os itens.
+    cacheDetalhe.expandidas.forEach(chave => {
+      if (!cacheDetalhe.ordemChaves.includes(chave)) cacheDetalhe.expandidas.delete(chave);
+      else if (!cacheDetalhe.itens.has(chave)) carregarItensSessao(chave);
+    });
   }
 
   function carregarMaisSessoesDetalhe(botao) {
