@@ -328,18 +328,23 @@ function hjHtmlLinhaMov(mov, { comTorneio = false } = {}) {
   const valor = hjEhLancamento(mov) ? Math.abs(Number(mov.valor)) : Number(mov.valor);
   const classeValor = hjEhCobranca(mov) ? ' class="negativo"' : '';
 
+  // Se a observação já cita o torneio (ex.: "Prêmio 1º lugar - Torneio X"),
+  // o nome não se repete: fica só a linha menor.
+  const nomeTorneio = comTorneio ? hjNomeTorneio(mov.torneio_id) : '';
+  const mostrarTorneio = comTorneio && !(mov.observacao && String(mov.observacao).includes(nomeTorneio));
+
   return `
     <div class="hj-mov">
       <div class="hj-mov-info">
         <strong>${titulo}</strong>
-        ${comTorneio ? `<span>${escapeHtml(hjNomeTorneio(mov.torneio_id))}</span>` : ''}
+        ${mostrarTorneio ? `<span>${escapeHtml(nomeTorneio)}</span>` : ''}
       </div>
       <span class="hj-mov-data">${hjDataCurta(mov.data)}</span>
       <div class="hj-mov-valor">
         <strong${classeValor}>${formatarMoeda(valor)}</strong>
         <button type="button" class="hj-btn-imprimir" title="Imprimir" aria-label="Imprimir" onclick="imprimirMovimentacaoJogador(${Number(mov.id)})">${HJ_ICONE_IMPRIMIR}</button>
       </div>
-      ${mov.observacao ? `<span class="hj-mov-obs">Obs: ${escapeHtml(mov.observacao)}</span>` : ''}
+      ${mov.observacao ? `<span class="hj-mov-obs">${escapeHtml(mov.observacao)}</span>` : ''}
     </div>
   `;
 }
