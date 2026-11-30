@@ -240,6 +240,8 @@
   let resultados = [];
   let torneios = [];
   let jogadores = [];
+  // Inscritos (buy-in) de cada torneio: torneio_id (texto) → quantidade.
+  let inscritosPorTorneio = new Map();
   let rankingAtual = null;
   let rankingEditando = null;
   let classificacaoAtual = [];
@@ -338,13 +340,15 @@
 
   async function carregarDadosAgora() {
 
-    const [r, v, a, res, t, j] = await Promise.all([
+    const [r, v, a, res, t, j, tot] = await Promise.all([
       client.from('rankings').select('*').order('criado_em', { ascending: false }),
       client.from('ranking_torneios').select('*'),
       client.from('ranking_ajustes').select('*').order('criado_em', { ascending: false }),
       buscarTodas(() => client.from('torneio_resultados').select('*').order('id', { ascending: true })).then(data => ({ data })).catch(error => ({ error })),
       client.from('torneios').select('id,nome,status,criado_em').order('criado_em', { ascending: false }),
-      client.from('jogadores').select('nome,ativo').order('nome', { ascending: true })
+      client.from('jogadores').select('nome,ativo').order('nome', { ascending: true }),
+      // Sem a visão (erro): o ranking conta os classificados de cada torneio.
+      client.from('torneios_totais').select('torneio_id,jogadores')
     ]);
 
     const erro = r.error || v.error || a.error || res.error;
@@ -364,6 +368,8 @@
     resultados = res.data || [];
     torneios = t.data || [];
     jogadores = j.data || [];
+    if (tot.error) console.error(tot.error);
+    inscritosPorTorneio = new Map((tot.data || []).map(x => [String(x.torneio_id), Number(x.jogadores) || 0]));
 
     const idSalvo = rankingAtual?.id ?? Number(new URLSearchParams(location.search).get('id'));
 
@@ -396,7 +402,7 @@
     const meusVinculos = vinculos.filter(v => v.ranking_id === rankingAtual.id);
     const meusAjustes = ajustes.filter(a => a.ranking_id === rankingAtual.id);
 
-    classificacaoAtual = montarClassificacaoRanking(rankingAtual, meusVinculos, resultados, meusAjustes);
+    classificacaoAtual = montarClassificacaoRanking(rankingAtual, meusVinculos, resultados, meusAjustes, inscritosPorTorneio);
 
     document.getElementById('tituloPagina').textContent = document.body.classList.contains('modo-tv')
       ? rankingAtual.nome
@@ -709,7 +715,8 @@
 
       const v = meus.get(String(t.id));
       const qtd = resultados.filter(r => String(r.torneio_id) === String(t.id)).length;
-      const calc = calcularPontosTorneio(rankingAtual, qtd, v?.ajuste_pontos || 0);
+      const inscritos = inscritosPorTorneio.get(String(t.id)) || 0;
+      const calc = calcularPontosTorneio(rankingAtual, Math.max(inscritos, qtd), v?.ajuste_pontos || 0);
 
       return `
         <div class="linha-vinculo">
@@ -717,7 +724,7 @@
           <div class="info">
             <strong>${escapeHtml(t.nome)}</strong>
             ${formatarDataHora(t.criado_em)} · ${t.status === 'encerrado' ? 'encerrado' : 'em andamento'} ·
-            ${qtd ? `${qtd} classificados · ${formatarPontos(calc.total)} pts no total` : '<span class="tag-aviso">sem classificação</span>'}
+            ${qtd ? `${Math.max(inscritos, qtd)} jogadores · ${qtd} classificados · ${formatarPontos(calc.total)} pts no total` : '<span class="tag-aviso">sem classificação</span>'}
           </div>
           <input type="number" class="vinc-ajuste" data-torneio="${escapeHtml(t.id)}" value="${v ? Number(v.ajuste_pontos) || '' : ''}" placeholder="Ajuste ±" step="1" title="Pontos a mais ou a menos no total deste torneio">
         </div>

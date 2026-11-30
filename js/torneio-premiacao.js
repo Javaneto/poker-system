@@ -1,48 +1,56 @@
 /*
- * Diretor > Ajustar Prêmio (sql/011_ajuste_premiacao.sql).
+ * Diretor > Ajustar Prêmio e prêmios do encerramento.
  *
  *   - Ajustar: soma ou subtrai do prêmio total, com observação. Cada ajuste
  *     fica no histórico (torneio_premiacao_ajustes) e pode ser desfeito.
- *     Ao adicionar, dá para premiar a próxima posição com o valor.
+ *     Ao somar, dá para premiar a próxima posição com o valor.
  *   - Premiação por posição: valor de cada posição editável e um texto
  *     opcional (ex.: "Bilhete" → "Bilhete + R$ 100"). A soma nunca passa do
  *     prêmio total. Salva em torneios.premiacao_manual; vazia = estrutura.
- *   - Encerrar: os prêmios (manuais ou da estrutura) são lançados no Em
- *     Aberto de cada jogador premiado, conforme a classificação.
+ *   - Encerrar: montarEncerramento() monta o que a confirmação mostra e o que
+ *     o banco confere (sql/028) antes de lançar os prêmios no Em Aberto.
+ *
+ * As gravações passam por funções do banco (sql/028): elas conferem a soma
+ * contra o prêmio total, recusam torneio encerrado e mudança feita em outro
+ * aparelho, e os ajustes têm chave de operação (Enter repetido ou queda de
+ * rede não duplicam). Enquanto o sql/028 não foi rodado, usa o caminho antigo.
  *
  * Usa as variáveis e funções da página do Diretor (torneioAtual, client,
- * carregarDados, premiosTorneioAtual, mostrarAlerta...).
+ * carregarDados, premiosTorneioAtual, travarBotao, mensagemErroGravar...).
  */
 
 let ajustesPremiacaoTorneio = [];
-let premiacaoSqlPendente = false;
 
 // Rascunho da premiação por posição enquanto o modal está aberto.
 let apRascunho = [];
 let apEditado = false;
 let apTipoAjuste = 1;
+// Premiação manual de quando o rascunho foi lido: o banco recusa salvar se
+// outro aparelho mudou a premiação nesse meio tempo.
+let apManualBase = null;
+let apGravando = false;
+// Chave do ajuste aberto: a mesma enquanto o modal estiver aberto (tocar de
+// novo depois de uma queda de rede não soma duas vezes).
+let apChaveAjuste = null;
 
 const AP_ICONE_TEXTO = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7V5h16v2M9 19h6M12 5v14"/></svg>';
 const AP_ICONE_REMOVER = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>';
 const AP_ICONE_LIXEIRA = '<svg class="cg-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6M10 11v6M14 11v6"/></svg>';
 
-function apErroSqlPendente(error) {
-  const texto = `${error?.code || ''} ${error?.message || ''}`;
-  return /PGRST202|PGRST204|PGRST205|42P01|42883|42703|premiacao_manual|torneio_premiacao_ajustes|registrar_ajuste_premiacao|desfazer_ajuste_premiacao|encerrar_torneio_com_premios/.test(texto);
-}
+// Banco sem o sql/028 e sem a função antiga correspondente.
+const AP_ERRO_SEM_FUNCAO = {
+  code: 'SEM_FUNCAO',
+  message: 'O banco ainda não foi atualizado para esta função. Rode o arquivo sql/028_encerramento_torneio.sql no Supabase (SQL Editor) e tente de novo.'
+};
 
-async function apAvisarSqlPendente() {
-  await mostrarAlerta('O banco ainda não foi atualizado para esta função. Rode o arquivo sql/011_ajuste_premiacao.sql no Supabase (SQL Editor) e tente de novo.');
-}
-
-// Detalhe técnico do erro no aviso: ajuda a descobrir o motivo pelo print.
-function apDetalheErro(error) {
-  const msg = String(error?.message || error?.details || '').trim();
-  return msg ? `\n\nDetalhe: ${msg}` : '';
+function apMensagemErro(error, padrao) {
+  return error?.code === 'SEM_FUNCAO' ? error.message : mensagemErroGravar(error, padrao);
 }
 
 // ---------- dados ----------
 
+// Erro na leitura interrompe a carga do Diretor (a tela mantém o histórico
+// que tinha e mostra "Erro ao atualizar"), em vez de sumir com ele.
 async function carregarAjustesPremiacao() {
 
   if (!torneioAtual) { ajustesPremiacaoTorneio = []; return; }
@@ -50,17 +58,11 @@ async function carregarAjustesPremiacao() {
   const { data, error } = await client
     .from('torneio_premiacao_ajustes')
     .select('*')
-    .eq('torneio_id', String(torneioAtual.id))
+    .eq('torneio_id', torneioAtual.id)
     .order('criado_em', { ascending: false });
 
-  if (error) {
-    premiacaoSqlPendente = apErroSqlPendente(error);
-    if (!premiacaoSqlPendente) console.error(error);
-    ajustesPremiacaoTorneio = [];
-    return;
-  }
+  if (error) throw error;
 
-  premiacaoSqlPendente = false;
   ajustesPremiacaoTorneio = data || [];
 }
 
@@ -76,6 +78,11 @@ function apRascunhoDosSalvos() {
   return apPremiosSalvos().map(p => ({ valor: p.valor, texto: p.texto, textoAtivo: !!p.texto }));
 }
 
+function apLerRascunhoDosSalvos() {
+  apRascunho = apRascunhoDosSalvos();
+  apManualBase = torneioAtual?.premiacao_manual ?? null;
+}
+
 function apPremiosDoRascunho() {
   return apRascunho.map((p, i) => ({ posicao: i + 1, valor: Number(p.valor) || 0, texto: p.textoAtivo ? String(p.texto || '').trim() : '' }));
 }
@@ -88,7 +95,7 @@ function abrirModalAjustarPremiacao() {
 
   if (torneioAtual.status === 'encerrado') return;
 
-  apRascunho = apRascunhoDosSalvos();
+  apLerRascunhoDosSalvos();
   apEditado = false;
 
   renderizarAjustarPremiacao();
@@ -112,7 +119,7 @@ function atualizarModalAjustarPremiacaoSeAberto() {
     return;
   }
 
-  if (!apEditado) apRascunho = apRascunhoDosSalvos();
+  if (!apEditado) apLerRascunhoDosSalvos();
 
   renderizarAjustarPremiacao();
 }
@@ -124,7 +131,7 @@ function renderizarAjustarPremiacao() {
   const arrecadado = total - ajuste;
 
   document.getElementById('apPremioTotal').textContent = formatarMoeda(total);
-  document.getElementById('apPremioComposicao').textContent = Math.abs(ajuste) < 0.005
+  document.getElementById('apPremioComposicao').textContent = tsCentavos(ajuste) === 0
     ? 'Sem ajustes'
     : `Entradas ${formatarMoeda(arrecadado)} ${ajuste > 0 ? '+' : '−'} ajustes ${formatarMoeda(Math.abs(ajuste))}`;
 
@@ -163,7 +170,7 @@ function renderizarLinhasPremiacao() {
     <div class="ap-linha">
       <span class="ap-linha-pos">${i + 1}º</span>
       <input type="number" inputmode="decimal" min="0" step="0.01" aria-label="Valor da ${i + 1}ª posição"
-        value="${p.valor == null ? '' : Math.round(Number(p.valor) * 100) / 100}" placeholder="Restante"
+        value="${p.valor == null ? '' : tsCentavos(p.valor) / 100}" placeholder="Restante"
         oninput="alterarValorPosicaoPremio(${i}, this.value)">
       <button type="button" class="ap-btn-icone${p.textoAtivo ? ' ativo' : ''}" title="Texto antes do valor (ex.: Bilhete)"
         aria-label="Texto da ${i + 1}ª posição" aria-pressed="${p.textoAtivo ? 'true' : 'false'}"
@@ -259,7 +266,7 @@ function renderizarHistoricoAjustes() {
   }
 
   lista.innerHTML = linhas.length === 0
-    ? `<p class="cg-dica">${premiacaoSqlPendente ? 'Histórico indisponível: rode o sql/011 no Supabase.' : 'Nenhum ajuste registrado.'}</p>`
+    ? '<p class="cg-dica">Nenhum ajuste registrado.</p>'
     : linhas.join('');
 }
 
@@ -272,7 +279,7 @@ function apMarcarEditado() {
 
 function alterarValorPosicaoPremio(i, valor) {
   if (!apRascunho[i]) return;
-  apRascunho[i].valor = String(valor).trim() === '' ? null : Math.max(parseFloat(valor) || 0, 0);
+  apRascunho[i].valor = String(valor).trim() === '' ? null : Math.max(tsCentavos(String(valor).replace(',', '.')) / 100, 0);
   apEditado = true;
   // Só o resumo: redesenhar as linhas tiraria o foco do campo.
   const modo = document.getElementById('apModo');
@@ -319,9 +326,52 @@ function apManualParaSalvar(premios) {
   }));
 }
 
+// Grava a premiação por posição (null = volta para a estrutura). esperada:
+// a premiação de quando a tela leu (o banco recusa se mudou). Devolve true se gravou.
+async function apGravarPremiacao(lista, esperada, mensagemErro, btn) {
+
+  if (apGravando) return false;
+
+  apGravando = true;
+  if (btn) travarBotao(btn, true);
+
+  let error = null;
+
+  try {
+    ({ error } = await client.rpc('salvar_premiacao_manual', {
+      p_torneio_id: torneioAtual.id,
+      p_premiacao: lista,
+      p_esperada: esperada
+    }));
+
+    // Banco sem o sql/028: grava direto (sem conferir no banco).
+    if (funcaoAusente(error)) {
+      ({ error } = await client.from('torneios').update({ premiacao_manual: lista }).eq('id', torneioAtual.id));
+    }
+  } catch (erro) {
+    error = erro;
+  } finally {
+    apGravando = false;
+    if (btn) travarBotao(btn, false);
+  }
+
+  if (!error) return true;
+
+  console.error(error);
+  await mostrarAlerta(apMensagemErro(error, mensagemErro));
+
+  // Mudou em outro aparelho ou encerraram: mostra o que está no banco.
+  if (/^(PREMIACAO_MUDOU|TORNEIO_ENCERRADO)/.test(String(error.message || ''))) {
+    apEditado = false;
+    await carregarDados();
+  }
+
+  return false;
+}
+
 async function salvarPremiacaoManual() {
 
-  if (!adminLiberado || !torneioAtual || torneioAtual.status === 'encerrado') return;
+  if (!adminLiberado || !torneioAtual || torneioAtual.status === 'encerrado' || apGravando) return;
 
   // Posições em branco recebem o restante do prêmio pela estrutura.
   const brancos = apRascunho.map((p, i) => (p.valor == null ? i : -1)).filter(i => i >= 0);
@@ -338,21 +388,14 @@ async function salvarPremiacaoManual() {
     return;
   }
 
-  const btn = document.getElementById('apBtnSalvar');
-  btn.classList.add('disabled');
+  const gravou = await apGravarPremiacao(
+    premios.length ? apManualParaSalvar(premios) : null,
+    apManualBase,
+    'Erro ao salvar a premiação. Tente de novo.',
+    document.getElementById('apBtnSalvar')
+  );
 
-  const { error } = await client
-    .from('torneios')
-    .update({ premiacao_manual: premios.length ? apManualParaSalvar(premios) : null })
-    .eq('id', torneioAtual.id);
-
-  if (error) {
-    btn.classList.remove('disabled');
-    if (apErroSqlPendente(error)) return apAvisarSqlPendente();
-    console.error(error);
-    await mostrarAlerta('Erro ao salvar a premiação. Tente novamente.' + apDetalheErro(error));
-    return;
-  }
+  if (!gravou) return;
 
   apEditado = false;
   await carregarDados();
@@ -365,21 +408,18 @@ async function salvarPremiacaoManual() {
 
 async function restaurarPremiacaoAutomatica() {
 
-  if (!adminLiberado || !torneioAtual || torneioAtual.status === 'encerrado') return;
+  if (!adminLiberado || !torneioAtual || torneioAtual.status === 'encerrado' || apGravando) return;
 
   if (!await mostrarConfirm('Voltar a premiação para a estrutura? Os valores e textos digitados por posição serão descartados.')) return;
 
-  const { error } = await client
-    .from('torneios')
-    .update({ premiacao_manual: null })
-    .eq('id', torneioAtual.id);
+  const gravou = await apGravarPremiacao(
+    null,
+    torneioAtual.premiacao_manual ?? null,
+    'Erro ao voltar para a estrutura. Tente de novo.',
+    document.getElementById('apBtnRestaurar')
+  );
 
-  if (error) {
-    if (apErroSqlPendente(error)) return apAvisarSqlPendente();
-    console.error(error);
-    await mostrarAlerta('Erro ao voltar para a estrutura. Tente novamente.' + apDetalheErro(error));
-    return;
-  }
+  if (!gravou) return;
 
   apEditado = false;
   await carregarDados();
@@ -395,6 +435,9 @@ function abrirModalAjusteValorPremio() {
   document.getElementById('apAjusteObs').value = '';
   document.getElementById('apProximaPosicao').checked = false;
 
+  apChaveAjuste = gerarChaveOperacao();
+  travarBotao(document.getElementById('apBtnConfirmarAjuste'), false);
+
   selecionarTipoAjustePremio(1);
 
   document.getElementById('modalAjusteValorPremio').classList.add('aberto');
@@ -402,6 +445,7 @@ function abrirModalAjusteValorPremio() {
 }
 
 function fecharModalAjusteValorPremio() {
+  if (apGravando) return; // espera a resposta do banco
   document.getElementById('modalAjusteValorPremio').classList.remove('aberto');
 }
 
@@ -417,7 +461,7 @@ function selecionarTipoAjustePremio(sinal) {
   btnAdd.setAttribute('aria-pressed', adicionar ? 'true' : 'false');
   btnSub.setAttribute('aria-pressed', adicionar ? 'false' : 'true');
 
-  const proxima = adicionar ? apRascunho.length + 1 : apPercentuaisEstrutura().length + 1;
+  const proxima = adicionar ? apPremiosSalvos().length + 1 : apPercentuaisEstrutura().length + 1;
   document.getElementById('apProximaPosicaoTexto').textContent =
     `Premiar a próxima posição (${proxima}º) com este valor`;
 
@@ -437,15 +481,18 @@ function apSubtrairProximaMarcado() {
   return apTipoAjuste < 0 && document.getElementById('apProximaPosicao').checked;
 }
 
+function apValorDigitado() {
+  return tsCentavos(String(document.getElementById('apAjusteValor').value).replace(',', '.')) / 100;
+}
+
 // Subtrair + próxima posição: o prêmio total não muda; o valor sai da
-// estrutura e vira o prêmio da posição seguinte.
+// estrutura e vira o prêmio da posição seguinte (mesma conta do banco).
 function apCalcularSubtrairProxima() {
   const ativa = apSubtracaoProximaAtiva();
   if (ativa) {
     return { erro: `Já existe uma subtração de ${formatarMoeda(Number(ativa.valor_proxima))} para o ${Number(ativa.proxima_posicao)}º lugar. Para mudar o valor, desfaça a anterior no Histórico.` };
   }
-  const valor = parseFloat(document.getElementById('apAjusteValor').value) || 0;
-  return tsPremiosSubtrairProxima(apPremioTotal(), valor, apPercentuaisEstrutura(), torneioAtual?.arredondamento_premiacao);
+  return tsPremiosSubtrairProxima(apPremioTotal(), apValorDigitado(), apPercentuaisEstrutura(), torneioAtual?.arredondamento_premiacao);
 }
 
 // Refazer a subtração para a mesma posição só trocaria a anterior
@@ -486,16 +533,48 @@ function atualizarPreviaAjustePremio() {
     .join('');
 }
 
+// Grava um ajuste pelo banco. chamada: () => Promise<{ error }>.
+async function apGravarAjuste(chamada, mensagemErro) {
+
+  const btn = document.getElementById('apBtnConfirmarAjuste');
+
+  apGravando = true;
+  travarBotao(btn, true);
+
+  let error = null;
+
+  try {
+    ({ error } = await chamada());
+  } catch (erro) {
+    error = erro;
+  } finally {
+    apGravando = false;
+    travarBotao(btn, false);
+  }
+
+  if (error) {
+    // A chave continua a mesma: tocar de novo não soma duas vezes.
+    console.error(error);
+    await mostrarAlerta(apMensagemErro(error, mensagemErro));
+    return false;
+  }
+
+  apChaveAjuste = null;
+  fecharModalAjusteValorPremio();
+  await carregarDados();
+  return true;
+}
+
 async function confirmarAjusteValorPremio() {
 
-  if (!adminLiberado || !torneioAtual || torneioAtual.status === 'encerrado') return;
+  if (!adminLiberado || !torneioAtual || torneioAtual.status === 'encerrado' || apGravando) return;
 
-  const valor = Math.round((parseFloat(document.getElementById('apAjusteValor').value) || 0) * 100) / 100;
+  const valor = apValorDigitado();
   const observacao = document.getElementById('apAjusteObs').value.trim();
   const proximaPosicao = apTipoAjuste > 0 && document.getElementById('apProximaPosicao').checked;
 
-  if (!(valor > 0)) {
-    await mostrarAlerta('Informe um valor válido.');
+  if (!(valor > 0) || valor > 1000000) {
+    await mostrarAlerta('Informe um valor válido (até R$ 1.000.000,00).');
     document.getElementById('apAjusteValor').focus();
     return;
   }
@@ -525,21 +604,36 @@ async function confirmarAjusteValorPremio() {
     }
   }
 
-  let novaManual = null;
-
-  if (proximaPosicao) {
-    const atuais = apPremiosDoRascunho();
-    if (tsCentavos(tsSomaPremios(atuais)) > tsCentavos(total)) {
-      await mostrarAlerta('A soma das posições já passa do prêmio total. Corrija as posições antes de premiar a próxima.');
-      return;
-    }
-    novaManual = apManualParaSalvar([...atuais, { posicao: atuais.length + 1, valor, texto: '' }]);
+  // A próxima posição parte da premiação salva (o banco monta a lista).
+  if (proximaPosicao && apEditado) {
+    await mostrarAlerta('Salve (ou descarte, fechando e abrindo de novo) as alterações da premiação por posição antes de premiar a próxima posição.');
+    return;
   }
 
-  const btn = document.getElementById('apBtnConfirmarAjuste');
-  btn.classList.add('disabled');
+  const chave = apChaveAjuste || (apChaveAjuste = gerarChaveOperacao());
 
-  const { error } = await client.rpc('registrar_ajuste_premiacao', {
+  const gravou = await apGravarAjuste(async () => {
+    const r = await client.rpc('ajustar_premio_torneio', {
+      p_torneio_id: torneioAtual.id,
+      p_valor: delta,
+      p_observacao: observacao,
+      p_proxima_posicao: proximaPosicao,
+      p_chave: chave
+    });
+    return funcaoAusente(r.error) ? ajustarPremioSemFuncao(delta, observacao, proximaPosicao) : r;
+  }, 'Erro ao ajustar o prêmio. Tente de novo.');
+
+  if (gravou && proximaPosicao) apEditado = false;
+}
+
+// Banco sem o sql/028: função antiga (sql/011), sem chave de operação.
+async function ajustarPremioSemFuncao(delta, observacao, proximaPosicao) {
+
+  const novaManual = proximaPosicao
+    ? apManualParaSalvar([...apPremiosSalvos(), { valor: delta, texto: '' }])
+    : null;
+
+  const r = await client.rpc('registrar_ajuste_premiacao', {
     p_torneio_id: String(torneioAtual.id),
     p_valor: delta,
     p_observacao: observacao,
@@ -547,23 +641,10 @@ async function confirmarAjusteValorPremio() {
     p_premiacao_manual: novaManual
   });
 
-  btn.classList.remove('disabled');
-
-  if (error) {
-    if (apErroSqlPendente(error)) return apAvisarSqlPendente();
-    console.error(error);
-    await mostrarAlerta('Erro ao ajustar o prêmio. Tente novamente.' + apDetalheErro(error));
-    return;
-  }
-
-  if (proximaPosicao) apEditado = false;
-
-  fecharModalAjusteValorPremio();
-  await carregarDados();
+  return funcaoAusente(r.error) ? { error: AP_ERRO_SEM_FUNCAO } : r;
 }
 
 // O prêmio total fica igual: só a premiação por posição muda (vira manual).
-// A alteração em torneios fica no Log.
 async function confirmarSubtrairProximaPosicao() {
 
   const r = apCalcularSubtrairProxima();
@@ -578,134 +659,169 @@ async function confirmarSubtrairProximaPosicao() {
     return;
   }
 
-  const btn = document.getElementById('apBtnConfirmarAjuste');
-  btn.classList.add('disabled');
-
   const observacao = document.getElementById('apAjusteObs').value.trim();
   const valor = r.valores[r.valores.length - 1];
+  const chave = apChaveAjuste || (apChaveAjuste = gerarChaveOperacao());
 
-  const { error } = await client.rpc('registrar_subtracao_proxima_posicao', {
-    p_torneio_id: String(torneioAtual.id),
-    p_valor: valor,
-    p_observacao: observacao,
-    p_premiacao_manual: r.valores.map(v => ({ valor: v, texto: null }))
-  });
+  const gravou = await apGravarAjuste(async () => {
+    const res = await client.rpc('subtrair_premio_proxima_posicao', {
+      p_torneio_id: torneioAtual.id,
+      p_valor: valor,
+      p_observacao: observacao,
+      p_chave: chave
+    });
 
-  btn.classList.remove('disabled');
+    if (!funcaoAusente(res.error)) return res;
 
-  if (error) {
-    if (/PGRST202|42883|registrar_subtracao_proxima_posicao|valor_proxima/.test(`${error.code || ''} ${error.message || ''}`)) {
-      await mostrarAlerta('O banco ainda não foi atualizado para esta função. Rode o arquivo sql/021_ajuste_proxima_posicao.sql no Supabase (SQL Editor) e tente de novo.');
-      return;
-    }
-    if (apErroSqlPendente(error)) return apAvisarSqlPendente();
-    console.error(error);
-    await mostrarAlerta('Erro ao premiar a próxima posição. Tente novamente.' + apDetalheErro(error));
-    return;
-  }
+    // Banco sem o sql/028: função antiga (sql/021).
+    const antiga = await client.rpc('registrar_subtracao_proxima_posicao', {
+      p_torneio_id: String(torneioAtual.id),
+      p_valor: valor,
+      p_observacao: observacao,
+      p_premiacao_manual: r.valores.map(v => ({ valor: v, texto: null }))
+    });
+    return funcaoAusente(antiga.error) ? { error: AP_ERRO_SEM_FUNCAO } : antiga;
+  }, 'Erro ao premiar a próxima posição. Tente de novo.');
 
-  apEditado = false;
-  fecharModalAjusteValorPremio();
-  await carregarDados();
+  if (gravou) apEditado = false;
 }
 
 async function desfazerAjustePremiacao(id) {
 
-  if (!adminLiberado || !torneioAtual || torneioAtual.status === 'encerrado') return;
+  if (!adminLiberado || !torneioAtual || torneioAtual.status === 'encerrado' || apGravando) return;
 
   const ajuste = ajustesPremiacaoTorneio.find(a => Number(a.id) === Number(id));
   if (!ajuste) return;
 
+  let pergunta;
+
   if (ajuste.valor_proxima != null) {
-    const texto = `Desfazer a subtração de ${formatarMoeda(Number(ajuste.valor_proxima))} para o ${Number(ajuste.proxima_posicao)}º lugar${ajuste.observacao ? ` (${ajuste.observacao})` : ''}? A premiação por posição volta a ser a de antes desse ajuste.`;
-    if (!await mostrarConfirm(texto)) return;
-    const { error } = await client.rpc('desfazer_ajuste_premiacao', { p_ajuste_id: Number(id) });
-    if (error) {
-      console.error(error);
-      await mostrarAlerta('Erro ao desfazer o ajuste. Tente novamente.' + apDetalheErro(error));
+    pergunta = `Desfazer a subtração de ${formatarMoeda(Number(ajuste.valor_proxima))} para o ${Number(ajuste.proxima_posicao)}º lugar${ajuste.observacao ? ` (${ajuste.observacao})` : ''}? A premiação por posição volta a ser a de antes desse ajuste.`;
+  } else {
+    const valor = Number(ajuste.valor);
+    const novoTotalCent = tsCentavos(apPremioTotal()) - tsCentavos(valor);
+
+    if (novoTotalCent < 0) {
+      await mostrarAlerta('Desfazer este ajuste deixaria o prêmio total negativo.');
       return;
     }
-    apEditado = false;
-    await carregarDados();
-    return;
+
+    // Ajuste que também premiou a próxima posição: a premiação volta junto.
+    const voltaPremiacao = ajuste.premiacao_nova != null;
+
+    if (!voltaPremiacao && tsTemPremiacaoManual(torneioAtual) && tsCentavos(tsSomaPremios(apPremiosSalvos())) > novoTotalCent) {
+      await mostrarAlerta(`Sem este ajuste o prêmio ficaria em ${formatarMoeda(novoTotalCent / 100)}, menos que a soma das posições. Diminua ou remova posições antes de desfazer.`);
+      return;
+    }
+
+    const descricao = `${valor > 0 ? 'adição' : 'subtração'} de ${formatarMoeda(Math.abs(valor))}${ajuste.observacao ? ` (${ajuste.observacao})` : ''}`;
+    pergunta = `Desfazer a ${descricao}? O prêmio total volta para ${formatarMoeda(novoTotalCent / 100)}.${voltaPremiacao ? ' A premiação por posição volta a ser a de antes desse ajuste.' : ''}`;
   }
 
-  const valor = Number(ajuste.valor);
-  const novoTotalCent = tsCentavos(apPremioTotal()) - tsCentavos(valor);
+  if (!await mostrarConfirm(pergunta)) return;
 
-  if (novoTotalCent < 0) {
-    await mostrarAlerta('Desfazer este ajuste deixaria o prêmio total negativo.');
-    return;
+  apGravando = true;
+  let error = null;
+
+  try {
+    ({ error } = await client.rpc('desfazer_ajuste_premiacao', { p_ajuste_id: Number(id) }));
+  } catch (erro) {
+    error = erro;
+  } finally {
+    apGravando = false;
   }
-
-  if (tsTemPremiacaoManual(torneioAtual) && tsCentavos(tsSomaPremios(apPremiosSalvos())) > novoTotalCent) {
-    await mostrarAlerta(`Sem este ajuste o prêmio ficaria em ${formatarMoeda(novoTotalCent / 100)}, menos que a soma das posições. Diminua ou remova posições antes de desfazer.`);
-    return;
-  }
-
-  const descricao = `${valor > 0 ? 'adição' : 'subtração'} de ${formatarMoeda(Math.abs(valor))}${ajuste.observacao ? ` (${ajuste.observacao})` : ''}`;
-
-  if (!await mostrarConfirm(`Desfazer a ${descricao}? O prêmio total volta para ${formatarMoeda(novoTotalCent / 100)}.`)) return;
-
-  const { error } = await client.rpc('desfazer_ajuste_premiacao', { p_ajuste_id: Number(id) });
 
   if (error) {
-    if (apErroSqlPendente(error)) return apAvisarSqlPendente();
     console.error(error);
-    await mostrarAlerta('Erro ao desfazer o ajuste. Tente novamente.' + apDetalheErro(error));
-    return;
+    await mostrarAlerta(apMensagemErro(error, 'Erro ao desfazer o ajuste. Tente de novo.'));
   }
 
+  apEditado = false;
   await carregarDados();
 }
 
-// ---------- pagamento dos prêmios ao encerrar ----------
+// ---------- prêmios do encerramento ----------
 
-// { pagamentos: linhas de movimentacoes, linhas: texto do resumo,
-//   semJogador: posições premiadas sem jogador na classificação, erro }
-function montarPagamentosPremios() {
+// O que a confirmação do Encerrar mostra e o que o banco confere (sql/028):
+// {
+//   lista: [{ posicao, jogador_id (null = sem jogador), valor_cent, texto }],
+//          só as posições com prêmio (valor ou texto), na ordem;
+//   linhas: texto dos premiados; semJogador: posições premiadas sem jogador;
+//   totalCent, pagoCent, semJogadorCent, naoDistribuidoCent;
+//   semPremiacao: há prêmio e nenhuma posição premiada;
+//   pagamentosAntigos: linhas de movimentacoes (banco sem o sql/028);
+//   erro
+// }
+function montarEncerramento() {
 
   const premios = premiosTorneioAtual();
-  const total = apPremioTotal();
-  const soma = tsSomaPremios(premios);
+  const totalCent = tsPremioTotalCent(movimentacoesTorneio, torneioAtual);
+  const somaCent = premios.reduce((s, p) => s + tsCentavos(p.valor), 0);
 
-  if (tsCentavos(soma) > tsCentavos(total)) {
-    return { erro: `A premiação por posição soma ${formatarMoeda(soma)}, mais que o prêmio total (${formatarMoeda(total)}). Corrija em Ajustar Prêmio antes de encerrar.` };
+  if (somaCent > totalCent) {
+    return { erro: `A premiação por posição soma ${formatarMoeda(somaCent / 100)}, mais que o prêmio total (${formatarMoeda(totalCent / 100)}). Corrija em Ajustar Prêmio antes de encerrar.` };
   }
 
-  const pagamentos = [];
+  const lista = [];
   const linhas = [];
   const semJogador = [];
-  const agora = new Date().toISOString();
+  const pagamentosAntigos = [];
+  const agora = new Date(agoraServidorMs()).toISOString();
+  let pagoCent = 0;
+  let semJogadorCent = 0;
 
-  premios.forEach(p => {
+  for (const p of premios) {
 
-    if (!(p.valor > 0) && !p.texto) return;
+    const valorCent = tsCentavos(p.valor);
+    const texto = String(p.texto || '').trim();
 
-    const resultado = resultadosTorneio.find(r => Number(r.posicao) === p.posicao);
+    if (valorCent <= 0 && !texto) continue;
+
+    const naPosicao = resultadosTorneio.filter(r => Number(r.posicao) === p.posicao);
+
+    if (naPosicao.length > 1) {
+      return { erro: `Há mais de um jogador na ${p.posicao}ª posição (${naPosicao.map(r => r.jogador).join(', ')}). Corrija em Classificação antes de encerrar.` };
+    }
+
+    const resultado = naPosicao[0] || null;
     const premioTexto = tsTextoPremio(p, formatarMoeda);
+
+    lista.push({ posicao: p.posicao, jogador_id: resultado ? Number(resultado.jogador_id) : null, valor_cent: valorCent, texto });
 
     if (!resultado) {
       semJogador.push(`${p.posicao}º (${premioTexto})`);
-      return;
+      semJogadorCent += valorCent;
+      continue;
     }
 
-    linhas.push(`${p.posicao}º ${resultado.jogador}: ${premioTexto}${p.valor > 0 ? '' : ' (sem valor em dinheiro)'}`);
+    pagoCent += valorCent;
+    linhas.push(`${p.posicao}º ${resultado.jogador}: ${premioTexto}${valorCent > 0 ? '' : ' (sem valor em dinheiro)'}`);
 
-    if (!(p.valor > 0)) return;
+    if (valorCent > 0) {
+      pagamentosAntigos.push({
+        jogador: resultado.jogador,
+        jogador_id: Number(resultado.jogador_id),
+        tipo: 'Saída',
+        valor: valorCent / 100,
+        modalidade: 'Torneio',
+        tipo_registro: 'Prêmio',
+        torneio_id: torneioAtual.id,
+        pago: false,
+        data: agora,
+        observacao: `Prêmio ${p.posicao}º lugar - ${torneioAtual.nome}${texto ? ` (${texto})` : ''}`
+      });
+    }
+  }
 
-    pagamentos.push({
-      jogador: resultado.jogador,
-      tipo: 'Saída',
-      valor: Math.round(p.valor * 100) / 100,
-      modalidade: 'Torneio',
-      tipo_registro: 'Prêmio',
-      torneio_id: torneioAtual.id,
-      pago: false,
-      data: agora,
-      observacao: `Prêmio ${p.posicao}º lugar - ${torneioAtual.nome}${p.texto ? ` (${p.texto})` : ''}`
-    });
-  });
-
-  return { pagamentos, linhas, semJogador };
+  return {
+    lista,
+    linhas,
+    semJogador,
+    totalCent,
+    pagoCent,
+    semJogadorCent,
+    naoDistribuidoCent: totalCent - pagoCent,
+    semPremiacao: totalCent > 0 && lista.length === 0,
+    pagamentosAntigos
+  };
 }

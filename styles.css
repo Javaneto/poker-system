@@ -1789,6 +1789,21 @@ tfoot th {
   white-space: nowrap;
 }
 
+/* Colocação premiada de torneio encerrado: não muda mais. */
+.classif-linha .classif-pos:disabled,
+.classif-linha .classif-elim:disabled {
+  background: var(--superficie-3);
+  color: var(--apagado);
+  cursor: not-allowed;
+}
+
+.classif-linha .classif-premiado {
+  display: block;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--tx-ambar);
+}
+
 .classif-linha .classif-elim {
   flex: 0 1 180px;
   width: 180px;

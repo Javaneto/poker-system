@@ -92,7 +92,7 @@ const MENSAGENS_ERRO_BANCO = {
   VALOR_TORNEIO_INVALIDO: 'Confira os valores: de R$ 0 a R$ 1.000.000,00, no máximo 2 casas, rake não maior que o valor, fichas e limites sem número negativo.',
   TORNEIO_NAO_ENCONTRADO: 'Este torneio não existe mais (foi excluído em outro aparelho).',
   // Diretor (sql/027)
-  TORNEIO_ENCERRADO: 'Este torneio já foi encerrado. Não é possível registrar novos pagamentos.',
+  TORNEIO_ENCERRADO: 'Este torneio já foi encerrado. Não dá mais para registrar pagamentos nem mudar a premiação.',
   JA_INSCRITO: 'Este jogador já está registrado neste torneio (registrado em outro aparelho).',
   NAO_INSCRITO: 'Este jogador ainda não fez o registro (buy-in) neste torneio.',
   LIMITE_REBUY: 'Este jogador já atingiu o limite de rebuy do torneio.',
@@ -101,7 +101,25 @@ const MENSAGENS_ERRO_BANCO = {
   VALOR_RELOGIO_INVALIDO: 'Valor inválido para o relógio: confira o nível e os minutos.',
   NIVEIS_INVALIDOS: 'Confira os níveis: duração de 1 a 600 minutos, números sem sinal negativo e big blind não menor que o small.',
   ESTRUTURA_EM_USO: 'Esta estrutura de blinds está em uso por um torneio aberto e não pode ser excluída.',
-  ESTRUTURA_NAO_ENCONTRADA: 'Esta estrutura de blinds não existe mais (foi excluída em outro aparelho).'
+  ESTRUTURA_NAO_ENCONTRADA: 'Esta estrutura de blinds não existe mais (foi excluída em outro aparelho).',
+  // Encerramento, classificação e premiação (sql/028)
+  ENCERRAMENTO_MUDOU: 'A classificação, as entradas ou a premiação mudaram enquanto a confirmação estava aberta. Nada foi gravado: confira os valores e encerre de novo.',
+  PREMIACAO_MAIOR_QUE_TOTAL: 'A premiação por posição soma mais que o prêmio total. Corrija em Ajustar Prêmio.',
+  POSICAO_REPETIDA: 'Há colocação repetida: cada posição deve ter um jogador só. Confira em Classificação.',
+  POSICAO_INVALIDA: 'Colocação inválida: use números inteiros a partir de 1.',
+  COLOCACAO_PREMIADA: 'Esta colocação recebeu prêmio e o torneio já foi encerrado: ela não pode ser alterada.',
+  SEM_COLOCACAO_LIVRE: 'Todas as colocações já foram preenchidas. Confira em Classificação.',
+  CLASSIFICACAO_MUDOU: 'A classificação mudou em outro aparelho. Nada foi gravado: feche e abra a Classificação de novo.',
+  PREMIACAO_MUDOU: 'A premiação mudou em outro aparelho. Nada foi gravado: confira os valores e tente de novo.',
+  VALOR_AJUSTE_INVALIDO: 'Valor inválido: até R$ 1.000.000,00, com no máximo 2 casas.',
+  OBSERVACAO_OBRIGATORIA: 'A observação é obrigatória.',
+  PREMIO_NEGATIVO: 'O prêmio total ficaria negativo.',
+  SEM_ESTRUTURA_PREMIACAO: 'O torneio não tem estrutura de premiação para recalcular as posições.',
+  SUBTRACAO_JA_EXISTE: 'Já existe uma subtração para a próxima posição. Para mudar o valor, desfaça a anterior no Histórico.',
+  VALOR_MAIOR_QUE_PREMIO: 'O valor tem que ser menor que o prêmio total.',
+  AJUSTE_NAO_ENCONTRADO: 'Este ajuste já foi desfeito (em outro aparelho).',
+  ESTRUTURA_PREMIACAO_EM_USO: 'Esta estrutura de premiação está em uso por um torneio aberto e não pode ser excluída.',
+  PERCENTUAIS_INVALIDOS: 'Confira os percentuais: cada um maior que zero e a soma igual a 100%.'
 };
 
 // Mensagem para o operador: recusa conhecida do banco ou a padrão.
@@ -605,7 +623,10 @@ function calcularPontosTorneio(ranking, qtdJogadores, ajuste = 0) {
 // resultados: linhas de torneio_resultados (de todos os torneios do ranking)
 // vinculos:   linhas de ranking_torneios do ranking
 // ajustes:    linhas de ranking_ajustes do ranking
-function montarClassificacaoRanking(ranking, vinculos, resultados, ajustes) {
+// inscritos:  Map torneio_id (texto) → nº de inscritos (buy-in). O número de
+//             jogadores do torneio é o de inscritos, ou o de classificados se
+//             for maior (torneio antigo sem os lançamentos de inscrição).
+function montarClassificacaoRanking(ranking, vinculos, resultados, ajustes, inscritos = new Map()) {
 
   const porJogador = new Map();
 
@@ -641,7 +662,8 @@ function montarClassificacaoRanking(ranking, vinculos, resultados, ajustes) {
 
     if (doTorneio.length === 0) return;
 
-    const calc = calcularPontosTorneio(ranking, doTorneio.length, v.ajuste_pontos);
+    const qtdJogadores = Math.max(Number(inscritos.get(String(v.torneio_id))) || 0, doTorneio.length);
+    const calc = calcularPontosTorneio(ranking, qtdJogadores, v.ajuste_pontos);
 
     doTorneio.forEach(r => {
 
@@ -655,7 +677,7 @@ function montarClassificacaoRanking(ranking, vinculos, resultados, ajustes) {
       if (r.posicao === 1) l.vitorias += 1;
       if (pontosPosicao > 0) l.premiados += 1;
       l.melhor = l.melhor === null ? r.posicao : Math.min(l.melhor, r.posicao);
-      l.detalhes.push({ torneio_id: v.torneio_id, posicao: r.posicao, pontos, jogadores: doTorneio.length });
+      l.detalhes.push({ torneio_id: v.torneio_id, posicao: r.posicao, pontos, jogadores: qtdJogadores });
     });
   });
 
