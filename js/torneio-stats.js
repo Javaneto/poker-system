@@ -201,46 +201,68 @@ function tsProximaPosicaoEliminacao(totalRegistrados, resultados) {
 // Prêmio total = soma do valor_prize das entradas + ajustes manuais.
 // Por posição: a premiação manual do torneio (torneios.premiacao_manual,
 // sql/011) quando houver; senão a estrutura de premiação arredondada.
-// Contas em centavos inteiros para não acumular erro de ponto flutuante.
+// Contas em centavos inteiros, com o mesmo arredondamento do banco
+// (o sql/028 faz exatamente a mesma conta ao encerrar).
 
 function tsCentavos(valor) {
-  return Math.round(Number(valor || 0) * 100);
+  const n = Number(valor);
+  if (!Number.isFinite(n)) return 0;
+  return (Math.sign(n) * Math.round(Math.abs(n) * 100 + 1e-6)) || 0;
+}
+
+function tsPremioTotalCent(movs, torneio) {
+  const prizeCent = (movs || []).reduce((soma, m) => soma + tsCentavos(m.valor_prize), 0);
+  return prizeCent + tsCentavos(torneio?.ajuste_premiacao);
 }
 
 function tsPremioTotal(movs, torneio) {
-  const prizeCent = (movs || []).reduce((soma, m) => soma + tsCentavos(m.valor_prize), 0);
-  return (prizeCent + tsCentavos(torneio?.ajuste_premiacao)) / 100;
+  return tsPremioTotalCent(movs, torneio) / 100;
 }
 
-// Valores da estrutura (percentuais) arredondados para múltiplos de
-// "arredondamento": fração ≥ 60% da unidade sobe; a sobra vai para a
-// posição seguinte e o resto final fica com a última posição.
+// Percentual em centésimos inteiros (33,33% → 3333); inválido ou ≤ 0 → 0.
+function tsCentesimosPercentual(pct) {
+  const n = Number(pct);
+  if (!Number.isFinite(n) || n <= 0) return 0;
+  return Math.round(Number((n * 100).toFixed(6)));
+}
+
+// Valores da estrutura em centavos, pela regra dos "maiores restos":
+// cada posição recebe o múltiplo inteiro da unidade de arredondamento; as
+// unidades que sobram vão para quem tem a maior fração (no empate, a melhor
+// posição); os centavos finais vão para o 1º. A soma é sempre igual ao
+// prêmio total, nenhuma posição recebe mais que a anterior (com percentuais
+// em ordem) e nenhum valor fica negativo. Arredondamento 0 = centavo.
+function tsValoresEstruturaCent(totalCent, percentuais, arredondamento) {
+
+  const pesos = (Array.isArray(percentuais) ? percentuais : []).map(tsCentesimosPercentual);
+  const soma = pesos.reduce((s, p) => s + p, 0);
+
+  if (!(totalCent > 0) || soma <= 0) return pesos.map(() => 0);
+
+  const unidade = Math.max(tsCentavos(arredondamento), 0) || 1;
+  const divisor = soma * unidade;
+
+  // Contas inteiras (exatas até 2^53): resto e divisão sem ponto flutuante.
+  const restos = pesos.map(p => (totalCent * p) % divisor);
+  const unidades = pesos.map((p, i) => (totalCent * p - restos[i]) / divisor);
+
+  const unidadesTotais = (totalCent - (totalCent % unidade)) / unidade;
+  const faltam = unidadesTotais - unidades.reduce((s, u) => s + u, 0);
+
+  pesos
+    .map((_, i) => i)
+    .sort((a, b) => (restos[b] - restos[a]) || (a - b))
+    .slice(0, Math.max(faltam, 0))
+    .forEach(i => { unidades[i] += 1; });
+
+  const valores = unidades.map(u => u * unidade);
+  valores[0] += totalCent % unidade;
+
+  return valores;
+}
+
 function tsValoresEstrutura(totalPrize, percentuais, arredondamento) {
-
-  const lista = percentuais || [];
-  const unidadeCent = tsCentavos(arredondamento);
-
-  if (!unidadeCent || unidadeCent <= 0) {
-    return lista.map(pct => Math.round(Number(totalPrize) * Number(pct)) / 100);
-  }
-
-  let sobraCent = 0;
-  const resultadosCent = [];
-
-  lista.forEach(pct => {
-    const brutoCent = Math.round(Number(totalPrize) * Number(pct)) + sobraCent;
-    const multiplos = Math.floor(brutoCent / unidadeCent);
-    const restoCent = brutoCent - multiplos * unidadeCent;
-    const valorCent = restoCent * 10 >= unidadeCent * 6 ? (multiplos + 1) * unidadeCent : multiplos * unidadeCent;
-    sobraCent = brutoCent - valorCent;
-    resultadosCent.push(valorCent);
-  });
-
-  if (resultadosCent.length > 0) {
-    resultadosCent[resultadosCent.length - 1] += sobraCent;
-  }
-
-  return resultadosCent.map(c => c / 100);
+  return tsValoresEstruturaCent(tsCentavos(totalPrize), percentuais, arredondamento).map(c => c / 100);
 }
 
 function tsTemPremiacaoManual(torneio) {
@@ -276,8 +298,8 @@ function tsPremiosSubtrairProxima(totalPrize, valor, percentuais, arredondamento
   if (!Array.isArray(percentuais) || percentuais.length === 0) {
     return { erro: 'O torneio não tem estrutura de premiação para recalcular as posições.' };
   }
-  const estrutura = tsValoresEstrutura((totalCent - valorCent) / 100, percentuais, arredondamento);
-  return { valores: [...estrutura, valorCent / 100] };
+  const estrutura = tsValoresEstruturaCent(totalCent - valorCent, percentuais, arredondamento);
+  return { valores: [...estrutura, valorCent].map(c => c / 100) };
 }
 
 // Posições em branco (null) recebem o restante do prêmio (total − posições
@@ -287,10 +309,10 @@ function tsPremiosSubtrairProxima(totalPrize, valor, percentuais, arredondamento
 function tsDistribuirRestante(totalPrize, valores, percentuais, arredondamento) {
   const lista = valores || [];
   const brancos = lista.map((v, i) => (v == null ? i : -1)).filter(i => i >= 0);
-  if (brancos.length === 0) return { valores: lista.map(v => Number(v) || 0) };
+  if (brancos.length === 0) return { valores: lista.map(v => tsCentavos(v) / 100) };
 
   const pcts = Array.isArray(percentuais) ? percentuais : [];
-  const comPct = brancos.filter(i => Number(pcts[i]) > 0);
+  const comPct = brancos.filter(i => tsCentesimosPercentual(pcts[i]) > 0);
   if (comPct.length === 0) {
     return { erro: 'Nenhuma posição em branco tem porcentagem na estrutura de premiação. Digite um valor nelas (ou 0).' };
   }
@@ -301,11 +323,11 @@ function tsDistribuirRestante(totalPrize, valores, percentuais, arredondamento) 
     return { erro: 'As posições digitadas já passam do prêmio total. Diminua os valores antes de distribuir o restante.' };
   }
 
-  const somaPct = comPct.reduce((s, i) => s + Number(pcts[i]), 0);
-  const distribuidos = tsValoresEstrutura(restanteCent / 100, comPct.map(i => Number(pcts[i]) * 100 / somaPct), arredondamento);
+  // A conta divide pela soma dos percentuais dessas posições.
+  const distribuidos = tsValoresEstruturaCent(restanteCent, comPct.map(i => pcts[i]), arredondamento);
 
   const resultado = lista.map(v => (v == null ? 0 : tsCentavos(v) / 100));
-  comPct.forEach((i, k) => { resultado[i] = distribuidos[k]; });
+  comPct.forEach((i, k) => { resultado[i] = distribuidos[k] / 100; });
   return { valores: resultado };
 }
 
@@ -320,4 +342,18 @@ function tsTextoPremio(premio, formatar) {
   if (texto && valor > 0) return `${texto} + ${formatar(valor)}`;
   if (texto) return texto;
   return formatar(valor);
+}
+
+// Colocações para quem ainda não tem: as piores posições livres primeiro, na
+// ordem da lista, nunca acima de "menorPosicao" (o 1º nunca é preenchido
+// automaticamente: o campeão sai da última eliminação ou é digitado).
+// semPosicao: jogadores, na ordem; usadas: posições já ocupadas.
+// Devolve [{ jogador, posicao }]; quem não couber fica de fora.
+function tsPreencherColocacoes(semPosicao, usadas, total, menorPosicao = 2) {
+  const ocupadas = new Set(Array.from(usadas || [], Number));
+  const livres = [];
+  for (let p = total; p >= Math.max(menorPosicao, 2); p--) {
+    if (!ocupadas.has(p)) livres.push(p);
+  }
+  return (semPosicao || []).slice(0, livres.length).map((jogador, i) => ({ jogador, posicao: livres[i] }));
 }

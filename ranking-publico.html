@@ -169,7 +169,10 @@
 
     const r = dados.ranking;
 
-    classificacao = montarClassificacaoRanking(r, dados.vinculos, dados.resultados, dados.ajustes);
+    // Inscritos de cada torneio (sql/028); sem eles, conta os classificados.
+    const inscritos = new Map((dados.torneios || []).filter(t => t.jogadores != null).map(t => [String(t.id), Number(t.jogadores)]));
+
+    classificacao = montarClassificacaoRanking(r, dados.vinculos, dados.resultados, dados.ajustes, inscritos);
 
     document.title = `${r.nome} — RPG Poker Club`;
     document.getElementById('pubNome').textContent = r.nome;
