@@ -119,7 +119,13 @@ const MENSAGENS_ERRO_BANCO = {
   VALOR_MAIOR_QUE_PREMIO: 'O valor tem que ser menor que o prêmio total.',
   AJUSTE_NAO_ENCONTRADO: 'Este ajuste já foi desfeito (em outro aparelho).',
   ESTRUTURA_PREMIACAO_EM_USO: 'Esta estrutura de premiação está em uso por um torneio aberto e não pode ser excluída.',
-  PERCENTUAIS_INVALIDOS: 'Confira os percentuais: cada um maior que zero e a soma igual a 100%.'
+  PERCENTUAIS_INVALIDOS: 'Confira os percentuais: cada um maior que zero e a soma igual a 100%.',
+  // Ranking (sql/029)
+  RANKING_NAO_ENCONTRADO: 'Este ranking não existe mais (foi excluído em outro aparelho).',
+  VINCULOS_MUDOU: 'Os torneios deste ranking mudaram em outro aparelho. Nada foi gravado: feche e abra "Torneios" de novo.',
+  VINCULOS_INVALIDOS: 'Lista de torneios inválida. Feche e abra "Torneios" de novo.',
+  AJUSTE_PONTOS_INVALIDO: 'Ajuste do torneio inválido: use um número inteiro de -1.000.000 a 1.000.000.',
+  PONTOS_AJUSTE_INVALIDOS: 'Pontos inválidos: use um número inteiro diferente de zero, de -100.000 a 100.000.'
 };
 
 // Mensagem para o operador: recusa conhecida do banco ou a padrão.
@@ -590,110 +596,8 @@ function calcularResultadoMovimentacoes(movs) {
   };
 }
 
-// ---------------------------------------------------------------------------
-// Ranking: pontos por torneio
-// ---------------------------------------------------------------------------
-// total = pontos_base + pontos_por_jogador × nº de jogadores + ajuste do torneio
-// posição N recebe total × percentuais[N-1] / 100 (arredondado)
-// todo participante recebe ainda pontos_participacao (fixos ou % do total)
-
-function calcularPontosTorneio(ranking, qtdJogadores, ajuste = 0) {
-
-  const total = Math.max(
-    Number(ranking.pontos_base || 0)
-      + Number(ranking.pontos_por_jogador || 0) * qtdJogadores
-      + Number(ajuste || 0),
-    0
-  );
-
-  const percentuais = Array.isArray(ranking.percentuais) ? ranking.percentuais : [];
-
-  // Participação: pontos fixos, ou % do total do torneio (participacao_tipo = 'percentual').
-  const participacao = ranking.participacao_tipo === 'percentual'
-    ? Math.round(total * Number(ranking.pontos_participacao || 0) / 100)
-    : Number(ranking.pontos_participacao || 0);
-
-  return {
-    total,
-    porPosicao: percentuais.map(p => Math.round(total * Number(p || 0) / 100)),
-    participacao
-  };
-}
-
-// resultados: linhas de torneio_resultados (de todos os torneios do ranking)
-// vinculos:   linhas de ranking_torneios do ranking
-// ajustes:    linhas de ranking_ajustes do ranking
-// inscritos:  Map torneio_id (texto) → nº de inscritos (buy-in). O número de
-//             jogadores do torneio é o de inscritos, ou o de classificados se
-//             for maior (torneio antigo sem os lançamentos de inscrição).
-function montarClassificacaoRanking(ranking, vinculos, resultados, ajustes, inscritos = new Map()) {
-
-  const porJogador = new Map();
-
-  function linha(nome) {
-    if (!porJogador.has(nome)) {
-      porJogador.set(nome, {
-        jogador: nome,
-        pontos: 0,
-        pontosTorneios: 0,
-        pontosAjuste: 0,
-        torneios: 0,
-        vitorias: 0,
-        premiados: 0,
-        melhor: null,
-        detalhes: []
-      });
-    }
-    return porJogador.get(nome);
-  }
-
-  // Resultados agrupados por torneio uma vez só (antes filtrava a lista toda
-  // para cada torneio do ranking).
-  const resultadosPorTorneio = new Map();
-  resultados.forEach(r => {
-    const chave = String(r.torneio_id);
-    if (!resultadosPorTorneio.has(chave)) resultadosPorTorneio.set(chave, []);
-    resultadosPorTorneio.get(chave).push(r);
-  });
-
-  vinculos.forEach(v => {
-
-    const doTorneio = resultadosPorTorneio.get(String(v.torneio_id)) || [];
-
-    if (doTorneio.length === 0) return;
-
-    const qtdJogadores = Math.max(Number(inscritos.get(String(v.torneio_id))) || 0, doTorneio.length);
-    const calc = calcularPontosTorneio(ranking, qtdJogadores, v.ajuste_pontos);
-
-    doTorneio.forEach(r => {
-
-      const pontosPosicao = calc.porPosicao[r.posicao - 1] || 0;
-      const pontos = pontosPosicao + calc.participacao;
-      const l = linha(r.jogador);
-
-      l.pontos += pontos;
-      l.pontosTorneios += pontos;
-      l.torneios += 1;
-      if (r.posicao === 1) l.vitorias += 1;
-      if (pontosPosicao > 0) l.premiados += 1;
-      l.melhor = l.melhor === null ? r.posicao : Math.min(l.melhor, r.posicao);
-      l.detalhes.push({ torneio_id: v.torneio_id, posicao: r.posicao, pontos, jogadores: qtdJogadores });
-    });
-  });
-
-  ajustes.forEach(a => {
-    const l = linha(a.jogador);
-    l.pontos += Number(a.pontos || 0);
-    l.pontosAjuste += Number(a.pontos || 0);
-  });
-
-  return Array.from(porJogador.values()).sort((a, b) =>
-    b.pontos - a.pontos
-    || b.vitorias - a.vitorias
-    || (a.melhor ?? 999) - (b.melhor ?? 999)
-    || a.jogador.localeCompare(b.jogador)
-  );
-}
+// Pontos do Ranking (calcularPontosTorneio, montarClassificacaoRanking):
+// js/ranking-calculo.js.
 
 // ---------------------------------------------------------------------------
 // Central de Histórico / Log (Desfazer completo)

@@ -116,9 +116,8 @@
   body.mnu-tv .tv-topo { padding-left: 56px; }
   body.mnu-tv.tela-cheia .tv-topo { padding-left: 0; }
 
-  /* Telas cheias / modo TV: menu some */
-  body.tela-cheia .mnu-abrir, body.modo-tv .mnu-barra, body.modo-tv .mnu-abrir { display: none !important; }
-  body.mnu-fixo.modo-tv { padding-left: 24px; }
+  /* Telas cheias: menu some */
+  body.tela-cheia .mnu-abrir { display: none !important; }
   `;
 
   function montarItem(item) {
