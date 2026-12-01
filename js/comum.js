@@ -277,6 +277,22 @@ function executarSerial(chave, funcao) {
 // veja iniciarRealtimeComCarga. parar() desliga tudo.
 const ESPERAS_RECONEXAO = [3000, 6000, 12000, 30000, 60000];
 
+// Pedido recusado pelo servidor: o canal avisa SUBSCRIBED, mas logo depois o
+// Supabase manda uma mensagem "system" com status "error" e NENHUMA tabela do
+// canal avisa mais nada. Acontece quando uma das tabelas não está na
+// publicação supabase_realtime (era o caso de estruturas_blinds e
+// premiacao_estruturas: a TV e o Diretor em outro aparelho ficavam parados).
+// A tabela recusada fica de fora até a página recarregar; as outras voltam a
+// avisar. sql/030 coloca as duas na publicação.
+const tabelasRecusadasRealtime = new Set();
+
+function tabelaForaDaPublicacao(mensagem) {
+  const texto = String(mensagem || '');
+  if (!/Realtime is enabled/i.test(texto)) return null; // outro erro: não é falta de publicação
+  const achou = /table:\s*([A-Za-z0-9_]+)/.exec(texto);
+  return achou ? achou[1] : null;
+}
+
 function iniciarRealtimeRobusto({ nome, tabelas, aoMudar, intervaloSeguranca = 300000 }) {
 
   let avisarPrimeiraCarga = null;
@@ -285,6 +301,7 @@ function iniciarRealtimeRobusto({ nome, tabelas, aoMudar, intervaloSeguranca = 3
   let canal = null;
   let conectado = false;
   let falhasSeguidas = 0;
+  let recusasSeguidas = 0; // só zera quando o servidor confirma as assinaturas
   let parado = false;
   let tentativaReconexao = null;
   let debounce = null;
@@ -331,6 +348,7 @@ function iniciarRealtimeRobusto({ nome, tabelas, aoMudar, intervaloSeguranca = 3
     tabelas.forEach(item => {
       const tabela = typeof item === 'string' ? item : item.tabela;
       const filtro = typeof item === 'string' ? null : item.filtro;
+      if (tabelasRecusadasRealtime.has(tabela)) return;
       if (!filtro) {
         canal.on('postgres_changes', { event: '*', schema: 'public', table: tabela }, avisarMudanca);
         return;
@@ -338,6 +356,43 @@ function iniciarRealtimeRobusto({ nome, tabelas, aoMudar, intervaloSeguranca = 3
       canal.on('postgres_changes', { event: 'INSERT', schema: 'public', table: tabela, filter: filtro }, avisarMudanca);
       canal.on('postgres_changes', { event: 'UPDATE', schema: 'public', table: tabela, filter: filtro }, avisarMudanca);
       canal.on('postgres_changes', { event: 'DELETE', schema: 'public', table: tabela }, avisarMudanca);
+    });
+
+    // Resposta do servidor às assinaturas (chega logo depois do SUBSCRIBED).
+    canal.on('system', {}, mensagem => {
+
+      if (este !== canal || parado) return;
+      if (mensagem?.extension !== 'postgres_changes') return;
+
+      if (mensagem.status === 'ok') {
+        recusasSeguidas = 0;
+        return;
+      }
+
+      if (mensagem.status !== 'error') return;
+
+      console.error('O Realtime recusou as assinaturas:', mensagem.message);
+      conectado = false;
+
+      const tabela = tabelaForaDaPublicacao(mensagem.message);
+      const pedida = tabelas.some(item => (typeof item === 'string' ? item : item.tabela) === tabela);
+
+      if (tabela && pedida && !tabelasRecusadasRealtime.has(tabela)) {
+        // Pede de novo, já sem ela. A garantia de 5 min cobre as mudanças dela.
+        tabelasRecusadasRealtime.add(tabela);
+        console.warn(`Tabela ${tabela} sem aviso ao vivo (fora da publicação supabase_realtime; veja sql/030).`);
+        conectar();
+        return;
+      }
+
+      // Outro motivo (ex.: banco ocupado): tenta de novo com espera crescente.
+      // Contador próprio: o SUBSCRIBED de cada tentativa não o zera, então
+      // não vira um ciclo de recargas a cada 3 s.
+      atualizarIndicadorAoVivo('reconectando');
+      clearTimeout(tentativaReconexao);
+      const espera = ESPERAS_RECONEXAO[Math.min(recusasSeguidas, ESPERAS_RECONEXAO.length - 1)];
+      recusasSeguidas += 1;
+      tentativaReconexao = setTimeout(conectar, espera);
     });
 
     canal.subscribe(status => {
