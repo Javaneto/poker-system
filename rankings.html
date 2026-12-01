@@ -10,9 +10,9 @@
   <script src="https://unpkg.com/@supabase/supabase-js@2.119.2/dist/umd/supabase.js" integrity="sha384-A97u3Qnt9GZHURO9YJZRe7VQgGUeFzcv6I1oIGnUTxQrCxnpQMwR0/G8F2zt9abZ" crossorigin="anonymous"></script>
   <script src="js/supabase.js"></script>
   <script src="js/comum.js"></script>
+  <script src="js/ranking-calculo.js"></script>
 
   <link rel="stylesheet" href="styles.css">
-
   <link rel="stylesheet" href="ranking.css">
 </head>
 <body>
@@ -21,32 +21,37 @@
 <div class="container">
 
   <div class="topbar">
-    <div style="display:flex;align-items:center;gap:12px;">
-      <h1 style="margin:0;" id="tituloPagina">Ranking</h1>
-    </div>
+    <h1 class="rk-titulo">Ranking</h1>
 
-    <div style="display:flex;gap:8px;flex-wrap:wrap;">
-      <button class="btn-gray" id="btnModoTV" onclick="alternarModoTV()">⛶ Tela cheia</button>
-      <button class="btn-blue so-admin disabled" id="btnNovoRanking" onclick="abrirFormRanking()">+ Novo ranking</button>
+    <div class="rk-botoes">
+      <button class="btn-gray oculto" id="btnTelaTV" onclick="abrirLinkPublico(true)">⛶ Tela da TV</button>
+      <button class="btn-blue" id="btnNovoRanking" onclick="abrirFormRanking()" disabled>+ Novo ranking</button>
     </div>
   </div>
 
-  <div class="lista-rankings so-admin" id="listaRankings"></div>
+  <div class="lista-rankings" id="listaRankings"></div>
+
+  <div id="carregandoRanking" class="card rk-aviso">Carregando...</div>
+
+  <div id="erroCarga" class="card rk-aviso oculto">
+    <p class="negativo" id="erroCargaTexto"></p>
+    <button class="btn-gray" onclick="carregarDados()">Tentar de novo</button>
+  </div>
 
   <div id="semRanking" class="card oculto">
-    <p style="color:var(--apagado);margin:0;">Nenhum ranking criado ainda. Clique em <strong>+ Novo ranking</strong> para começar.</p>
+    <p class="rk-vazio-texto">Nenhum ranking criado ainda. Clique em <strong>+ Novo ranking</strong> para começar.</p>
   </div>
 
   <div id="areaRanking" class="oculto">
 
-    <div class="card so-admin">
-      <div class="topbar" style="margin-bottom:8px;">
-        <h2 style="margin:0;" id="nomeRanking"></h2>
-        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+    <div class="card">
+      <div class="topbar rk-cabecalho">
+        <h2 id="nomeRanking"></h2>
+        <div class="rk-botoes">
           <button class="btn-gray" onclick="abrirVinculos()">Torneios</button>
           <button class="btn-gray" onclick="abrirAjustes()">Ajuste manual</button>
           <button class="btn-gray" onclick="abrirFormRanking(rankingAtual)">Configurar</button>
-          <button class="btn-blue" onclick="abrirLinkPublico()">Link público</button>
+          <button class="btn-blue" onclick="abrirLinkPublico(false)">Link público</button>
         </div>
       </div>
       <div class="resumo-ranking" id="resumoRanking"></div>
@@ -59,10 +64,10 @@
         <thead>
           <tr>
             <th class="pos-col">#</th>
-            <th>Jogador</th>
+            <th class="nome-col">Jogador</th>
             <th class="pontos-col">Pontos</th>
             <th class="col-extra">Torneios</th>
-            <th>Vitórias</th>
+            <th class="vitorias-col">Vitórias</th>
             <th class="col-extra">Premiado</th>
             <th class="col-extra">Melhor</th>
           </tr>
@@ -76,7 +81,7 @@
 
 <!-- Configurar ranking -->
 <div id="modalFormRanking" class="modal-overlay">
-  <div class="modal-box" style="max-width:600px;">
+  <div class="modal-box rk-modal-largo">
     <h2 id="formRankingTitulo">Novo ranking</h2>
 
     <div class="form-grid">
@@ -94,16 +99,16 @@
       </div>
       <div>
         <label for="rBase">Pontos base por torneio</label>
-        <input type="number" id="rBase" min="0" step="1">
+        <input type="number" id="rBase" min="0" step="1" inputmode="numeric">
       </div>
       <div>
         <label for="rPorJogador">Pontos extras por jogador</label>
-        <input type="number" id="rPorJogador" min="0" step="1">
+        <input type="number" id="rPorJogador" min="0" step="1" inputmode="numeric">
       </div>
       <div>
         <label for="rParticipacao">Pontos por participar</label>
         <div class="campo-com-unidade">
-          <input type="number" id="rParticipacao" min="0" step="1">
+          <input type="number" id="rParticipacao" min="0" step="1" inputmode="numeric">
           <select id="rParticipacaoTipo" aria-label="Tipo dos pontos por participar">
             <option value="pontos">pts</option>
             <option value="percentual">% do total</option>
@@ -111,120 +116,119 @@
         </div>
       </div>
       <div>
-        <label class="check-linha" style="margin-top:22px;display:flex;align-items:center;gap:8px;"><input type="checkbox" id="rAtivo" style="width:auto;margin:0;"> Ranking ativo</label>
+        <label class="check-linha rk-check-ativo"><input type="checkbox" id="rAtivo"> Ranking ativo</label>
       </div>
       <div class="largura-total">
-        <label for="rPercentuais">Distribuição por posição (% do total, separados por vírgula)</label>
+        <label for="rPercentuais">Distribuição por posição (% do total)</label>
         <input type="text" id="rPercentuais" placeholder="30, 20, 15, 10, 8, 6, 5, 3, 2, 1">
+        <p class="ch-dica">Separe por vírgula (30, 20, 15). Com decimais, use ponto e vírgula entre as posições: 12,5; 7,5.</p>
       </div>
     </div>
 
     <div class="previa-pontos" id="previaPontos"></div>
 
-    <div class="modal-acoes" style="flex-wrap:wrap;">
+    <div class="modal-acoes rk-quebra">
       <button class="btn-red oculto" id="btnExcluirRanking" onclick="excluirRanking()">Excluir</button>
-      <span style="flex:1;"></span>
-      <button class="btn-gray" onclick="fecharModal('modalFormRanking')">Cancelar</button>
+      <span class="rk-espaco"></span>
+      <button class="btn-gray" data-fechar-modal onclick="fecharModal('modalFormRanking')">Cancelar</button>
       <button class="btn-green" id="btnSalvarRanking" onclick="salvarRanking()">Salvar</button>
     </div>
   </div>
 </div>
 
-<!-- Link público -->
+<!-- Link público / Tela da TV -->
 <div id="modalLinkPublico" class="modal-overlay">
-  <div class="modal-box" style="max-width:520px;">
-    <h2 style="margin-bottom:4px;">Link público</h2>
-    <p style="color:var(--apagado);font-size:13px;margin-top:0;">
-      Quem tiver o link vê só o placar deste ranking (nome, posição e pontos), sem precisar de login.
-      Não mostra CPF, telefone nem valores, e não dá acesso a mais nada do sistema.
-    </p>
+  <div class="modal-box rk-modal-medio">
+    <h2 class="rk-modal-titulo" id="linkTitulo">Link público</h2>
+    <p class="ch-dica" id="linkTexto"></p>
 
     <div id="linkPublicoAtivo" class="oculto">
-      <input type="text" id="linkPublicoUrl" readonly onclick="this.select()">
-      <div class="modal-acoes" style="flex-wrap:wrap;margin-top:0;">
+      <input type="text" id="linkPublicoUrl" readonly onclick="this.select()" aria-label="Link público">
+      <div class="modal-acoes rk-quebra">
         <button class="btn-blue" onclick="copiarLinkPublico()" id="btnCopiarLink">Copiar link</button>
         <button class="btn-gray" onclick="abrirLinkPublicoNovaAba()">Abrir</button>
-        <span style="flex:1;"></span>
-        <button class="btn-gray" onclick="gerarLinkPublico(true)">Gerar novo link</button>
-        <button class="btn-red" onclick="desativarLinkPublico()">Desativar</button>
+        <button class="btn-blue oculto" id="btnAbrirTVSair" onclick="abrirTVESair()">Abrir aqui e sair do sistema</button>
+        <span class="rk-espaco"></span>
+        <button class="btn-gray" id="btnNovoLink" onclick="gerarLinkPublico(true)">Gerar novo link</button>
+        <button class="btn-red" id="btnDesativarLink" onclick="desativarLinkPublico()">Desativar</button>
       </div>
-      <p style="color:var(--apagado);font-size:12px;">
-        "Gerar novo link" ou "Desativar" fazem o link antigo parar de funcionar na hora.
-      </p>
+      <p class="ch-dica rk-nota" id="linkNota">"Gerar novo link" ou "Desativar" fazem o link antigo parar de funcionar na hora.</p>
     </div>
 
     <div id="linkPublicoInativo" class="oculto">
-      <button class="btn-blue" style="width:100%;" onclick="gerarLinkPublico(false)">Criar link público</button>
+      <p class="ch-dica" id="linkInativoTexto"></p>
+      <button class="btn-blue rk-largo" id="btnCriarLink" onclick="gerarLinkPublico(false)">Criar link público</button>
     </div>
 
-    <div class="modal-acoes">
-      <button class="btn-gray" style="flex:1;" onclick="fecharModal('modalLinkPublico')">Fechar</button>
+    <div class="modal-acoes rk-acoes-fim">
+      <button class="btn-gray rk-flex" data-fechar-modal onclick="fecharModal('modalLinkPublico')">Fechar</button>
     </div>
   </div>
 </div>
 
 <!-- Torneios do ranking -->
 <div id="modalVinculos" class="modal-overlay">
-  <div class="modal-box" style="max-width:680px;">
-    <h2 style="margin-bottom:4px;">Torneios que contam</h2>
-    <p class="ch-dica" style="margin-bottom:10px;">
+  <div class="modal-box rk-modal-largo">
+    <h2 class="rk-modal-titulo">Torneios que contam</h2>
+    <p class="ch-dica">
       Marque os torneios deste ranking. O campo ao lado soma ou tira pontos do <strong>total distribuído</strong> naquele torneio
       (ex.: +200 numa etapa especial). As colocações vêm do botão <strong>Classificação</strong> no Diretor.
     </p>
-    <div id="listaVinculos" style="max-height:55vh;overflow-y:auto;"></div>
-    <div class="modal-acoes" style="margin-top:14px;">
-      <button class="btn-gray" onclick="fecharModal('modalVinculos')">Cancelar</button>
-      <button class="btn-green" id="btnSalvarVinculos" onclick="salvarVinculos()">Salvar</button>
+    <div id="listaVinculos" class="rk-lista-rolavel"></div>
+    <div class="modal-acoes rk-acoes-fim">
+      <button class="btn-gray" data-fechar-modal onclick="fecharModal('modalVinculos')">Cancelar</button>
+      <button class="btn-green" id="btnSalvarVinculos" onclick="salvarVinculos()" disabled>Salvar</button>
     </div>
   </div>
 </div>
 
 <!-- Ajustes manuais -->
 <div id="modalAjustes" class="modal-overlay">
-  <div class="modal-box" style="max-width:560px;">
-    <h2 style="margin-bottom:4px;">Ajuste manual de pontos</h2>
-    <p class="ch-dica" style="margin-bottom:10px;">Soma (ou tira, com valor negativo) pontos de um jogador neste ranking.</p>
+  <div class="modal-box rk-modal-medio">
+    <h2 class="rk-modal-titulo">Ajuste manual de pontos</h2>
+    <p class="ch-dica">Soma (ou tira, com valor negativo) pontos de um jogador neste ranking.</p>
 
-    <select id="ajJogador"></select>
-    <div style="display:flex;gap:8px;">
-      <input type="number" id="ajPontos" placeholder="Pontos (ex.: 50 ou -20)" step="1">
-      <input type="text" id="ajMotivo" placeholder="Motivo" maxlength="120">
+    <select id="ajJogador" aria-label="Jogador"></select>
+    <div class="rk-linha-campos">
+      <input type="number" id="ajPontos" placeholder="Pontos (ex.: 50 ou -20)" step="1" aria-label="Pontos">
+      <input type="text" id="ajMotivo" placeholder="Motivo (opcional)" maxlength="120" aria-label="Motivo">
     </div>
-    <button class="btn-blue" style="width:100%;margin-bottom:14px;" onclick="adicionarAjuste()">Adicionar ajuste</button>
+    <button class="btn-blue rk-largo rk-mb" id="btnAdicionarAjuste" onclick="adicionarAjuste()">Adicionar ajuste</button>
 
-    <div id="listaAjustes" style="max-height:40vh;overflow-y:auto;"></div>
+    <div id="listaAjustes" class="rk-lista-rolavel rk-baixa"></div>
 
-    <div class="modal-acoes" style="margin-top:14px;">
-      <button class="btn-gray" onclick="fecharModal('modalAjustes')">Fechar</button>
+    <div class="modal-acoes rk-acoes-fim">
+      <button class="btn-gray" data-fechar-modal onclick="fecharModal('modalAjustes')">Fechar</button>
     </div>
   </div>
 </div>
 
 <!-- Detalhe do jogador no ranking -->
 <div id="modalDetalheRanking" class="modal-overlay">
-  <div class="modal-box" style="max-width:560px;">
+  <div class="modal-box rk-modal-medio">
     <h2 id="detRankingNome"></h2>
     <div id="detRankingConteudo"></div>
-    <div class="modal-acoes" style="margin-top:14px;">
-      <button class="btn-gray" onclick="fecharModal('modalDetalheRanking')">Fechar</button>
+    <div class="modal-acoes rk-acoes-fim">
+      <button class="btn-gray" data-fechar-modal onclick="fecharModal('modalDetalheRanking')">Fechar</button>
     </div>
   </div>
 </div>
 
+<!-- Alerta / confirmação (funções em js/comum.js) -->
 <div id="modalAlerta" class="modal-overlay">
-  <div class="modal-box">
+  <div class="modal-box rk-modal-aviso">
     <h2>Aviso</h2>
-    <p id="alertaTexto" class="modal-resumo"></p>
-    <div class="modal-acoes"><button class="btn-dark" onclick="responderAlerta()">OK</button></div>
+    <p id="alertaMensagem" class="modal-resumo"></p>
+    <div class="modal-acoes"><button class="btn-dark rk-flex" data-fechar-modal onclick="confirmarAlerta()">OK</button></div>
   </div>
 </div>
 
 <div id="modalConfirm" class="modal-overlay">
-  <div class="modal-box">
+  <div class="modal-box rk-modal-aviso">
     <h2>Confirmar</h2>
-    <p id="confirmTexto" class="modal-resumo"></p>
+    <p id="confirmMensagem" class="modal-resumo"></p>
     <div class="modal-acoes">
-      <button class="btn-gray" onclick="responderConfirm(false)">Cancelar</button>
+      <button class="btn-gray" data-fechar-modal onclick="responderConfirm(false)">Cancelar</button>
       <button class="btn-blue" onclick="responderConfirm(true)">Confirmar</button>
     </div>
   </div>
@@ -232,144 +236,136 @@
 
 <script>
 
+  // escapeHtml, mostrarAlerta, mostrarConfirm, buscarTodas, executarSerial,
+  // gerarChaveOperacao, mensagemErroBanco: js/comum.js.
+  // calcularPontosTorneio, montarClassificacaoRanking, posicoesClassificacao,
+  // formatarPontos, lerPercentuais: js/ranking-calculo.js.
+
   const PERCENTUAIS_PADRAO = [30, 20, 15, 10, 8, 6, 5, 3, 2, 1];
+  const COLUNAS_RANKING = 'id,nome,data_inicio,data_fim,ativo,pontos_base,pontos_por_jogador,pontos_participacao,participacao_tipo,percentuais,token_publico,criado_em';
+  const MAX_PONTOS_AJUSTE = 100000;
+  const MAX_AJUSTE_TORNEIO = 1000000;
 
   let rankings = [];
   let vinculos = [];
   let ajustes = [];
   let resultados = [];
-  let torneios = [];
-  let jogadores = [];
-  // Inscritos (buy-in) de cada torneio: torneio_id (texto) → quantidade.
+  // Só dos torneios ligados a algum ranking: torneio_id (texto) → nome / inscritos (buy-in).
+  let nomesTorneios = new Map();
   let inscritosPorTorneio = new Map();
+
   let rankingAtual = null;
   let rankingEditando = null;
   let classificacaoAtual = [];
-  let adminLiberado = false;
+  let posicoesAtuais = [];
+  let sessaoOk = false;
+  let carregouUmaVez = false;
+  // 'tudo' ou 'resultados' (Realtime avisou só mudança de classificação).
+  let cargaPendente = null;
 
-  // ---------- utilitários ----------
+  // Janela "Torneios": o que a tela leu ao abrir (o banco confere ao salvar).
+  let vinculosEsperados = null;
+  let torneiosDaJanela = null;
+  let pedidoJanelaTorneios = 0;
 
-  function escapeHtml(texto) {
-    return String(texto ?? '')
-      .replace(/&/g, '&amp;')
-      .replace(/</g, '&lt;')
-      .replace(/>/g, '&gt;')
-      .replace(/"/g, '&quot;')
-      .replace(/'/g, '&#39;');
+  // Ajuste manual: chave repetida no "tentar de novo" depois de queda de rede.
+  let chaveAjuste = null;
+  let jogadoresAjuste = [];
+
+  // Gravações em andamento (Enter repetido ou duplo toque não grava de novo).
+  const travas = new Set();
+
+  function travar(nome, botao) {
+    if (travas.has(nome)) return false;
+    travas.add(nome);
+    if (botao) botao.disabled = true;
+    return true;
   }
 
-  let resolverAlerta = null;
-  let resolverConfirm = null;
-
-  function mostrarAlerta(texto) {
-    document.getElementById('alertaTexto').textContent = texto;
-    document.getElementById('modalAlerta').classList.add('aberto');
-    return new Promise(r => { resolverAlerta = r; });
-  }
-
-  function responderAlerta() {
-    document.getElementById('modalAlerta').classList.remove('aberto');
-    if (resolverAlerta) resolverAlerta();
-    resolverAlerta = null;
-  }
-
-  function mostrarConfirm(texto) {
-    document.getElementById('confirmTexto').textContent = texto;
-    document.getElementById('modalConfirm').classList.add('aberto');
-    return new Promise(r => { resolverConfirm = r; });
-  }
-
-  function responderConfirm(valor) {
-    document.getElementById('modalConfirm').classList.remove('aberto');
-    if (resolverConfirm) resolverConfirm(valor);
-    resolverConfirm = null;
+  function destravar(nome, botao) {
+    travas.delete(nome);
+    if (botao) botao.disabled = false;
   }
 
   function fecharModal(id) { document.getElementById(id).classList.remove('aberto'); }
 
-  document.addEventListener('keydown', e => {
-    if (e.key !== 'Escape') return;
-    if (document.getElementById('modalConfirm').classList.contains('aberto')) return responderConfirm(false);
-    if (document.getElementById('modalAlerta').classList.contains('aberto')) return responderAlerta();
-    document.querySelectorAll('.modal-overlay.aberto').forEach(m => m.classList.remove('aberto'));
-  });
-
   function nomeTorneio(id) {
-    return torneios.find(t => String(t.id) === String(id))?.nome || `Torneio ${id}`;
+    return nomesTorneios.get(String(id)) || `Torneio ${id}`;
   }
 
-  function lerPercentuais(texto) {
-    return String(texto || '')
-      .split(/[,;\s]+/)
-      .map(v => Number(v.replace(',', '.')))
-      .filter(v => !isNaN(v) && v > 0);
-  }
-
-  function formatarPontos(valor) {
-    return Number(valor || 0).toLocaleString('pt-BR', { maximumFractionDigits: 0 });
-  }
-
-  // ---------- modo TV ----------
-
-  function alternarModoTV() {
-
-    const ativo = !document.body.classList.contains('modo-tv');
-
-    document.body.classList.toggle('modo-tv', ativo);
-    document.getElementById('btnModoTV').textContent = ativo ? 'Sair da tela cheia' : '⛶ Tela cheia';
-
-    if (ativo && document.documentElement.requestFullscreen) {
-      document.documentElement.requestFullscreen().catch(() => {});
-    } else if (!ativo && document.fullscreenElement) {
-      document.exitFullscreen().catch(() => {});
+  // Busca uma lista de ids em lotes (o endereço da consulta tem limite de tamanho).
+  async function buscarPorIds(ids, montarConsulta, tamanhoLote = 150) {
+    const todas = [];
+    for (let i = 0; i < ids.length; i += tamanhoLote) {
+      const lote = ids.slice(i, i + tamanhoLote);
+      todas.push(...await buscarTodas(() => montarConsulta(lote)));
     }
+    return todas;
   }
-
-  document.addEventListener('fullscreenchange', () => {
-    if (!document.fullscreenElement && document.body.classList.contains('modo-tv')) {
-      document.body.classList.remove('modo-tv');
-      document.getElementById('btnModoTV').textContent = '⛶ Tela cheia';
-    }
-  });
 
   // ---------- dados ----------
 
-  function carregarDados() {
+  // tabelas: Set com o que o Realtime avisou (sem ele: recarrega tudo).
+  function carregarDados(tabelas) {
+    const soResultados = !!tabelas && tabelas.size > 0 && [...tabelas].every(t => t === 'torneio_resultados');
+    cargaPendente = (cargaPendente === 'tudo' || !soResultados || !carregouUmaVez) ? 'tudo' : 'resultados';
     return executarSerial('dados-ranking', carregarDadosAgora);
   }
 
   async function carregarDadosAgora() {
 
-    const [r, v, a, res, t, j, tot] = await Promise.all([
-      client.from('rankings').select('*').order('criado_em', { ascending: false }),
-      client.from('ranking_torneios').select('*'),
-      client.from('ranking_ajustes').select('*').order('criado_em', { ascending: false }),
-      buscarTodas(() => client.from('torneio_resultados').select('*').order('id', { ascending: true })).then(data => ({ data })).catch(error => ({ error })),
-      client.from('torneios').select('id,nome,status,criado_em').order('criado_em', { ascending: false }),
-      client.from('jogadores').select('nome,ativo').order('nome', { ascending: true }),
-      // Sem a visão (erro): o ranking conta os classificados de cada torneio.
-      client.from('torneios_totais').select('torneio_id,jogadores')
-    ]);
+    const escopo = cargaPendente || 'tudo';
+    cargaPendente = null;
 
-    const erro = r.error || v.error || a.error || res.error;
+    try {
 
-    if (erro) {
-      console.error(erro);
-      document.getElementById('semRanking').classList.remove('oculto');
-      document.getElementById('semRanking').innerHTML = /rankings|ranking_|torneio_resultados/.test(erro.message || '')
-        ? '<p style="margin:0;">O Ranking ainda não foi ativado. Rode o arquivo <strong>sql/004_ranking.sql</strong> no Supabase e recarregue a página.</p>'
-        : `<p class="negativo" style="margin:0;">Erro ao carregar: ${escapeHtml(erro.message)}</p>`;
-      return;
+      let novos = { rankings, vinculos, ajustes };
+
+      if (escopo === 'tudo') {
+        const [r, v, a] = await Promise.all([
+          buscarTodas(() => client.from('rankings').select(COLUNAS_RANKING).order('id', { ascending: true })),
+          buscarTodas(() => client.from('ranking_torneios').select('id,ranking_id,torneio_id,ajuste_pontos').order('id', { ascending: true })),
+          buscarTodas(() => client.from('ranking_ajustes').select('id,ranking_id,jogador,jogador_id,pontos,motivo,criado_em').order('id', { ascending: true }))
+        ]);
+        novos = {
+          rankings: r.sort((x, y) => String(y.criado_em).localeCompare(String(x.criado_em))),
+          vinculos: v,
+          ajustes: a.sort((x, y) => y.id - x.id)
+        };
+      }
+
+      // Só os torneios que contam em algum ranking.
+      const ids = [...new Set(novos.vinculos.map(x => String(x.torneio_id)))];
+
+      const [res, tot, tor] = await Promise.all([
+        buscarPorIds(ids, lote => client.from('torneio_resultados').select('id,torneio_id,jogador,jogador_id,posicao').in('torneio_id', lote).order('id', { ascending: true })),
+        buscarPorIds(ids, lote => client.from('torneios_totais').select('torneio_id,jogadores').in('torneio_id', lote).order('torneio_id', { ascending: true })),
+        escopo === 'tudo'
+          ? buscarPorIds(ids, lote => client.from('torneios').select('id,nome').in('id', lote).order('id', { ascending: true }))
+          : Promise.resolve(null)
+      ]);
+
+      // Tudo chegou: só agora troca os dados da tela (sem misturar carga nova com velha).
+      rankings = novos.rankings;
+      vinculos = novos.vinculos;
+      ajustes = novos.ajustes;
+      resultados = res;
+      inscritosPorTorneio = new Map(tot.map(x => [String(x.torneio_id), Number(x.jogadores) || 0]));
+      if (tor) nomesTorneios = new Map(tor.map(x => [String(x.id), x.nome]));
+
+    } catch (erro) {
+      console.error('Erro ao carregar o ranking:', erro);
+      if (!carregouUmaVez) {
+        document.getElementById('carregandoRanking').classList.add('oculto');
+        document.getElementById('erroCargaTexto').textContent = 'Não foi possível carregar o ranking. Confira a internet e tente de novo.';
+        document.getElementById('erroCarga').classList.remove('oculto');
+      }
+      throw erro;
     }
 
-    rankings = r.data || [];
-    vinculos = v.data || [];
-    ajustes = a.data || [];
-    resultados = res.data || [];
-    torneios = t.data || [];
-    jogadores = j.data || [];
-    if (tot.error) console.error(tot.error);
-    inscritosPorTorneio = new Map((tot.data || []).map(x => [String(x.torneio_id), Number(x.jogadores) || 0]));
+    carregouUmaVez = true;
+    document.getElementById('carregandoRanking').classList.add('oculto');
+    document.getElementById('erroCarga').classList.add('oculto');
 
     const idSalvo = rankingAtual?.id ?? Number(new URLSearchParams(location.search).get('id'));
 
@@ -389,13 +385,14 @@
   function renderizar() {
 
     document.getElementById('listaRankings').innerHTML = rankings.map(r => `
-      <button class="chip-ranking ${rankingAtual && r.id === rankingAtual.id ? 'ativo' : ''}" onclick="selecionarRanking(${r.id})">
+      <button class="chip-ranking ${rankingAtual && r.id === rankingAtual.id ? 'ativo' : ''}" onclick="selecionarRanking(${Number(r.id)})">
         ${escapeHtml(r.nome)}${r.ativo ? '' : '<span class="inativo-tag">(encerrado)</span>'}
       </button>
     `).join('');
 
     document.getElementById('semRanking').classList.toggle('oculto', rankings.length > 0);
     document.getElementById('areaRanking').classList.toggle('oculto', !rankingAtual);
+    document.getElementById('btnTelaTV').classList.toggle('oculto', !rankingAtual);
 
     if (!rankingAtual) return;
 
@@ -403,10 +400,7 @@
     const meusAjustes = ajustes.filter(a => a.ranking_id === rankingAtual.id);
 
     classificacaoAtual = montarClassificacaoRanking(rankingAtual, meusVinculos, resultados, meusAjustes, inscritosPorTorneio);
-
-    document.getElementById('tituloPagina').textContent = document.body.classList.contains('modo-tv')
-      ? rankingAtual.nome
-      : 'Ranking';
+    posicoesAtuais = posicoesClassificacao(classificacaoAtual);
 
     document.getElementById('nomeRanking').textContent = rankingAtual.nome;
 
@@ -414,25 +408,21 @@
       .map(d => d ? new Date(d + 'T00:00:00').toLocaleDateString('pt-BR') : '…')
       .join(' a ');
 
-    const semClassificacao = meusVinculos.filter(v => !resultados.some(r => String(r.torneio_id) === String(v.torneio_id))).length;
+    const comClassificacao = new Set(resultados.map(r => String(r.torneio_id)));
+    const semClassificacao = meusVinculos.filter(v => !comClassificacao.has(String(v.torneio_id))).length;
+    const participacao = Number(rankingAtual.pontos_participacao) || 0;
 
     document.getElementById('resumoRanking').innerHTML = `
-      ${rankingAtual.ativo ? '<span class="positivo">Ativo</span>' : '<span style="color:var(--apagado);font-weight:700;">Encerrado</span>'}
-      · Período: ${periodo}
+      ${rankingAtual.ativo ? '<span class="positivo">Ativo</span>' : '<span class="rk-encerrado">Encerrado</span>'}
+      · Período: ${escapeHtml(periodo)}
       · ${meusVinculos.length} torneio(s)${semClassificacao ? ` <span class="tag-aviso">${semClassificacao} sem classificação</span>` : ''}
       · ${meusAjustes.length} ajuste(s) manual(is)<br>
       Pontos por torneio: ${formatarPontos(rankingAtual.pontos_base)} + ${formatarPontos(rankingAtual.pontos_por_jogador)} por jogador,
-      distribuídos ${(rankingAtual.percentuais || []).join('% / ')}%
-      ${Number(rankingAtual.pontos_participacao) ? ` · +${formatarPontos(rankingAtual.pontos_participacao)}${rankingAtual.participacao_tipo === 'percentual' ? '% do total' : ''} por participar` : ''}
+      distribuídos ${textoPercentuais(rankingAtual.percentuais)}
+      ${participacao ? ` · +${formatarPontos(participacao)}${rankingAtual.participacao_tipo === 'percentual' ? '% do total' : ''} por participar` : ''}
     `;
 
-    document.getElementById('podio').innerHTML = classificacaoAtual.slice(0, 3).map((l, i) => `
-      <div class="podio-item podio-${i + 1}">
-        <span class="podio-pos">${i + 1}º</span>
-        <span class="podio-nome" title="${escapeHtml(l.jogador)}">${escapeHtml(l.jogador)}</span>
-        <span class="podio-pontos"><strong>${formatarPontos(l.pontos)}</strong> pts</span>
-      </div>
-    `).join('');
+    document.getElementById('podio').innerHTML = htmlPodio(classificacaoAtual, posicoesAtuais);
 
     const tabela = document.getElementById('tabelaRanking');
 
@@ -443,17 +433,8 @@
       return;
     }
 
-    let posicaoAnterior = 0;
-    let pontosAnteriores = null;
-
     tabela.innerHTML = classificacaoAtual.map((l, i) => {
-
-      // Empate em pontos, vitórias e melhor colocação = mesma posição.
-      const anterior = classificacaoAtual[i - 1];
-      const empate = anterior && anterior.pontos === l.pontos && anterior.vitorias === l.vitorias && anterior.melhor === l.melhor;
-      const pos = empate ? posicaoAnterior : i + 1;
-      posicaoAnterior = pos;
-
+      const pos = posicoesAtuais[i];
       return `
         <tr class="linha-ranking" onclick="abrirDetalheJogadorRanking(${i})">
           <td class="pos-col"><span class="pos ${pos <= 3 ? 'pos-' + pos : ''}">${pos}</span></td>
@@ -468,35 +449,48 @@
     }).join('');
   }
 
+  // Pódio: o lugar (meio, esquerda, direita) segue a ordem da lista; a
+  // posição e a cor seguem o empate (dois empatados em 1º: dois ouros).
+  function htmlPodio(classificacao, posicoes) {
+    return classificacao.slice(0, 3).map((l, i) => `
+      <div class="podio-item podio-${i + 1} medalha-${posicoes[i]}">
+        <span class="podio-pos">${posicoes[i]}º</span>
+        <span class="podio-nome" title="${escapeHtml(l.jogador)}">${escapeHtml(l.jogador)}</span>
+        <span class="podio-pontos"><strong>${formatarPontos(l.pontos)}</strong> pts</span>
+      </div>
+    `).join('');
+  }
+
   function abrirDetalheJogadorRanking(i) {
 
     const l = classificacaoAtual[i];
 
-    if (!l) return;
+    if (!l || !rankingAtual) return;
 
     document.getElementById('detRankingNome').textContent = `${l.jogador} — ${formatarPontos(l.pontos)} pts`;
 
-    const ajustesJogador = ajustes.filter(a => a.ranking_id === rankingAtual.id && a.jogador === l.jogador);
+    const ajustesJogador = ajustes.filter(a => a.ranking_id === rankingAtual.id && String(a.jogador_id) === String(l.jogadorId));
 
     document.getElementById('detRankingConteudo').innerHTML = `
       <h3>Torneios</h3>
       ${l.detalhes.length ? l.detalhes
+        .slice()
         .sort((a, b) => b.pontos - a.pontos)
         .map(d => `
           <div class="linha-desfazer">
             <div class="linha-desfazer-info">
               <strong>${escapeHtml(nomeTorneio(d.torneio_id))}</strong>
-              ${d.posicao}º de ${d.jogadores}
+              ${Number(d.posicao)}º de ${Number(d.jogadores)}
             </div>
             <div class="linha-desfazer-valor"><strong>${formatarPontos(d.pontos)} pts</strong></div>
           </div>
         `).join('') : '<p class="ch-vazio">Nenhum torneio.</p>'}
       ${ajustesJogador.length ? `
-        <h3 style="margin-top:14px;">Ajustes manuais</h3>
+        <h3 class="rk-sub">Ajustes manuais</h3>
         ${ajustesJogador.map(a => `
           <div class="linha-desfazer">
             <div class="linha-desfazer-info">${escapeHtml(a.motivo || 'Sem motivo')}<br><span class="ch-data">${formatarDataHora(a.criado_em)}</span></div>
-            <div class="linha-desfazer-valor"><strong>${a.pontos > 0 ? '+' : ''}${formatarPontos(a.pontos)} pts</strong></div>
+            <div class="linha-desfazer-valor"><strong>${Number(a.pontos) > 0 ? '+' : ''}${formatarPontos(a.pontos)} pts</strong></div>
           </div>
         `).join('')}
       ` : ''}
@@ -505,22 +499,40 @@
     document.getElementById('modalDetalheRanking').classList.add('aberto');
   }
 
-  // ---------- link público ----------
+  // ---------- link público / Tela da TV ----------
+  // O código do link vai depois do "#": o navegador não manda essa parte para
+  // o servidor do site (não fica nos registros de acesso).
 
-  function urlLinkPublico(token) {
-    return new URL(`ranking-publico.html?t=${token}`, document.baseURI).href;
+  let linkModoTV = false;
+
+  function urlLinkPublico(token, tv) {
+    return new URL(`ranking-publico.html#t=${encodeURIComponent(token)}${tv ? '&tv=1' : ''}`, document.baseURI).href;
   }
 
-  function abrirLinkPublico() {
+  function abrirLinkPublico(tv) {
 
-    if (!adminLiberado || !rankingAtual) return;
+    if (!sessaoOk || !rankingAtual) return;
+
+    linkModoTV = !!tv;
 
     const token = rankingAtual.token_publico;
 
+    document.getElementById('linkTitulo').textContent = linkModoTV ? 'Tela da TV' : 'Link público';
+    document.getElementById('linkTexto').textContent = linkModoTV
+      ? 'Na TV, abra este link sem entrar no sistema: ele mostra só o placar, em tela grande, e não dá acesso a cadastros nem valores. Se este aparelho for o da TV, use "Abrir aqui e sair do sistema".'
+      : 'Quem tiver o link vê só o placar deste ranking, sem login: o apelido do jogador (ou o primeiro nome com a inicial do sobrenome), a colocação em cada torneio e os pontos. Não mostra nome completo, CPF, telefone nem valores, e não dá acesso a mais nada do sistema.';
+    document.getElementById('linkInativoTexto').textContent = linkModoTV
+      ? 'A Tela da TV usa o link público do ranking, que ainda não foi criado.'
+      : 'Este ranking ainda não tem link público.';
+
     document.getElementById('linkPublicoAtivo').classList.toggle('oculto', !token);
     document.getElementById('linkPublicoInativo').classList.toggle('oculto', !!token);
-    document.getElementById('linkPublicoUrl').value = token ? urlLinkPublico(token) : '';
+    document.getElementById('linkPublicoUrl').value = token ? urlLinkPublico(token, linkModoTV) : '';
     document.getElementById('btnCopiarLink').textContent = 'Copiar link';
+    document.getElementById('btnAbrirTVSair').classList.toggle('oculto', !linkModoTV);
+    document.getElementById('btnNovoLink').classList.toggle('oculto', linkModoTV);
+    document.getElementById('btnDesativarLink').classList.toggle('oculto', linkModoTV);
+    document.getElementById('linkNota').classList.toggle('oculto', linkModoTV);
 
     document.getElementById('modalLinkPublico').classList.add('aberto');
   }
@@ -531,14 +543,12 @@
       .from('rankings')
       .update({ token_publico: token })
       .eq('id', rankingAtual.id)
-      .select()
+      .select(COLUNAS_RANKING)
       .single();
 
     if (error) {
       console.error(error);
-      await mostrarAlerta(/token_publico/.test(error.message || '')
-        ? 'O link público ainda não foi ativado. Rode o arquivo sql/006_ranking_publico.sql no Supabase.'
-        : 'Erro ao salvar o link público: ' + error.message);
+      await mostrarAlerta('Não foi possível salvar o link público. Confira a internet e tente de novo.');
       return false;
     }
 
@@ -549,20 +559,30 @@
 
   async function gerarLinkPublico(trocar) {
 
-    if (!adminLiberado || !rankingAtual) return;
+    if (!sessaoOk || !rankingAtual) return;
 
     if (trocar && !await mostrarConfirm('Gerar um novo link? O link atual para de funcionar e quem tem ele vai precisar do novo.')) return;
 
-    if (await salvarTokenPublico(crypto.randomUUID())) abrirLinkPublico();
+    if (!travar('link')) return;
+    try {
+      if (await salvarTokenPublico(crypto.randomUUID())) abrirLinkPublico(linkModoTV);
+    } finally {
+      destravar('link');
+    }
   }
 
   async function desativarLinkPublico() {
 
-    if (!adminLiberado || !rankingAtual) return;
+    if (!sessaoOk || !rankingAtual) return;
 
-    if (!await mostrarConfirm('Desativar o link público? Quem tem o link não vai mais conseguir ver o ranking.')) return;
+    if (!await mostrarConfirm('Desativar o link público? Quem tem o link (inclusive a Tela da TV) não vai mais conseguir ver o ranking.')) return;
 
-    if (await salvarTokenPublico(null)) abrirLinkPublico();
+    if (!travar('link')) return;
+    try {
+      if (await salvarTokenPublico(null)) abrirLinkPublico(linkModoTV);
+    } finally {
+      destravar('link');
+    }
   }
 
   async function copiarLinkPublico() {
@@ -583,11 +603,30 @@
     window.open(document.getElementById('linkPublicoUrl').value, '_blank', 'noopener');
   }
 
+  // Aparelho da TV: sai do sistema só neste aparelho (os outros continuam
+  // entrados) e abre o placar. Assim ninguém acessa os cadastros pela TV.
+  async function abrirTVESair() {
+
+    const url = document.getElementById('linkPublicoUrl').value;
+
+    if (!url) return;
+
+    if (!await mostrarConfirm('Sair do sistema neste aparelho e abrir a Tela da TV? Para voltar a usar o sistema aqui, será preciso entrar de novo.')) return;
+
+    try {
+      await client.auth.signOut({ scope: 'local' });
+    } catch (e) {
+      console.error('Falha ao sair:', e);
+    }
+
+    location.replace(url);
+  }
+
   // ---------- configurar ranking ----------
 
   function abrirFormRanking(ranking = null) {
 
-    if (!adminLiberado) return;
+    if (!sessaoOk) return;
 
     rankingEditando = ranking;
 
@@ -600,12 +639,26 @@
     document.getElementById('rParticipacao').value = ranking ? ranking.pontos_participacao : 0;
     document.getElementById('rParticipacaoTipo').value = ranking?.participacao_tipo === 'percentual' ? 'percentual' : 'pontos';
     document.getElementById('rAtivo').checked = ranking ? ranking.ativo : true;
-    document.getElementById('rPercentuais').value = (ranking?.percentuais || PERCENTUAIS_PADRAO).join(', ');
+    document.getElementById('rPercentuais').value = textoCampoPercentuais(ranking?.percentuais || PERCENTUAIS_PADRAO);
     document.getElementById('btnExcluirRanking').classList.toggle('oculto', !ranking);
 
     atualizarPreviaPontos();
 
     document.getElementById('modalFormRanking').classList.add('aberto');
+  }
+
+  // Lista → texto do campo: com decimais, separa por ";" (a vírgula vira decimal).
+  function textoCampoPercentuais(lista) {
+    const nums = (Array.isArray(lista) ? lista : []).map(Number).filter(Number.isFinite);
+    const temDecimal = nums.some(n => !Number.isInteger(n));
+    return temDecimal
+      ? nums.map(n => String(n).replace('.', ',')).join('; ')
+      : nums.join(', ');
+  }
+
+  function numeroCampo(id) {
+    const texto = document.getElementById(id).value.trim();
+    return texto === '' ? 0 : Number(texto);
   }
 
   function rankingDoFormulario() {
@@ -614,29 +667,49 @@
       data_inicio: document.getElementById('rInicio').value || null,
       data_fim: document.getElementById('rFim').value || null,
       ativo: document.getElementById('rAtivo').checked,
-      pontos_base: Number(document.getElementById('rBase').value) || 0,
-      pontos_por_jogador: Number(document.getElementById('rPorJogador').value) || 0,
-      pontos_participacao: Number(document.getElementById('rParticipacao').value) || 0,
+      pontos_base: numeroCampo('rBase'),
+      pontos_por_jogador: numeroCampo('rPorJogador'),
+      pontos_participacao: numeroCampo('rParticipacao'),
       participacao_tipo: document.getElementById('rParticipacaoTipo').value,
       percentuais: lerPercentuais(document.getElementById('rPercentuais').value)
     };
   }
 
+  // Mesmas regras do banco (sql/029). Devolve o problema ou null.
+  function problemaRanking(r) {
+    if (!r.nome) return 'Informe o nome do ranking.';
+    if (r.percentuais.length === 0) return 'Informe a distribuição por posição (ex.: 30, 20, 15, 10...).';
+    if (r.percentuais.length > 200) return 'A distribuição pode ter no máximo 200 posições.';
+    if (!r.percentuais.every(percentualValido)) return 'Confira a distribuição por posição: só números maiores que zero e até 100. Com decimais, separe as posições com ponto e vírgula (12,5; 7,5).';
+    for (const [campo, texto] of [['pontos_base', 'Pontos base'], ['pontos_por_jogador', 'Pontos extras por jogador'], ['pontos_participacao', 'Pontos por participar']]) {
+      if (!Number.isFinite(r[campo]) || r[campo] < 0 || r[campo] > 1000000) return `${texto}: informe um número de 0 a 1.000.000.`;
+    }
+    if (r.participacao_tipo === 'percentual' && r.pontos_participacao > 100) return 'Pontos por participar em %: no máximo 100%.';
+    if (r.data_inicio && r.data_fim && r.data_fim < r.data_inicio) return 'O fim do período não pode ser antes do início.';
+    return null;
+  }
+
   function atualizarPreviaPontos() {
 
     const r = rankingDoFormulario();
-    const soma = r.percentuais.reduce((s, p) => s + p, 0);
+    const validos = r.percentuais.filter(percentualValido);
+    const soma = validos.reduce((s, p) => s + p, 0);
+    const comValidos = { ...r, percentuais: validos };
 
     const exemplo = n => {
-      const c = calcularPontosTorneio(r, n, 0);
+      const c = calcularPontosTorneio(comValidos, n, 0);
       return `<strong>${n} jogadores</strong>: total ${formatarPontos(c.total)} → ${c.porPosicao.slice(0, 5).map((p, i) => `${i + 1}º ${formatarPontos(p)}`).join(', ')}${c.porPosicao.length > 5 ? '...' : ''}${c.participacao ? ` · +${formatarPontos(c.participacao)} por participar` : ''}`;
     };
 
+    const somaOk = Math.abs(soma - 100) < 0.01;
+    const invalidos = r.percentuais.length - validos.length;
+
     document.getElementById('previaPontos').innerHTML = `
       ${exemplo(10)}<br>${exemplo(30)}<br>
-      <span style="color:${Math.abs(soma - 100) < 0.01 ? 'var(--tx-verde)' : 'var(--tx-ambar)'};">
-        Soma dos percentuais: ${soma.toFixed(1)}%${Math.abs(soma - 100) < 0.01 ? ' ✓' : ' (o normal é 100%)'}
+      <span class="${somaOk ? 'rk-soma-ok' : 'rk-soma-aviso'}">
+        Soma dos percentuais: ${soma.toLocaleString('pt-BR', { maximumFractionDigits: 2 })}%${somaOk ? ' ✓' : ' (o normal é 100%)'}
       </span>
+      ${invalidos ? `<br><span class="negativo">${invalidos} item(ns) da distribuição não é número entre 0 e 100.</span>` : ''}
     `;
   }
 
@@ -644,120 +717,187 @@
     ['input', 'change'].forEach(ev => document.getElementById(id).addEventListener(ev, atualizarPreviaPontos))
   );
 
+  // Recusa do banco (regras do sql/029) em português.
+  function mensagemErroRanking(error, padrao) {
+    const texto = String(error?.message || '');
+    if (/rankings_percentuais_validos/.test(texto)) return 'Confira a distribuição por posição: só números maiores que zero e até 100.';
+    if (/rankings_valores_validos/.test(texto)) return 'Confira os pontos (sem número negativo, participação em % até 100) e o período (fim não antes do início).';
+    return mensagemErroBanco(error, padrao);
+  }
+
   async function salvarRanking() {
 
-    if (!adminLiberado) return;
+    if (!sessaoOk) return;
 
     const dados = rankingDoFormulario();
+    const problema = problemaRanking(dados);
 
-    if (!dados.nome) {
-      await mostrarAlerta('Informe o nome do ranking');
-      return;
-    }
-
-    if (dados.percentuais.length === 0) {
-      await mostrarAlerta('Informe a distribuição por posição (ex.: 30, 20, 15, 10...)');
+    if (problema) {
+      await mostrarAlerta(problema);
       return;
     }
 
     const btn = document.getElementById('btnSalvarRanking');
-    btn.classList.add('disabled');
+    if (!travar('ranking', btn)) return;
 
-    const consulta = rankingEditando
-      ? client.from('rankings').update(dados).eq('id', rankingEditando.id).select().single()
-      : client.from('rankings').insert([dados]).select().single();
+    try {
 
-    const { data, error } = await consulta;
+      const consulta = rankingEditando
+        ? client.from('rankings').update(dados).eq('id', rankingEditando.id).select(COLUNAS_RANKING).single()
+        : client.from('rankings').insert([dados]).select(COLUNAS_RANKING).single();
 
-    btn.classList.remove('disabled');
+      const { data, error } = await consulta;
 
-    if (error) {
-      await mostrarAlerta(/participacao_tipo/.test(error.message || '') ? 'Para usar pontos por participar em %, rode antes o arquivo sql/006_ranking_publico.sql no Supabase.' : 'Erro ao salvar ranking: ' + error.message);
-      console.error(error);
-      return;
+      if (error) {
+        console.error(error);
+        await mostrarAlerta(mensagemErroRanking(error, 'Não foi possível salvar o ranking. Confira a internet e tente de novo.'));
+        return;
+      }
+
+      fecharModal('modalFormRanking');
+
+      rankingAtual = data;
+      await carregarDados();
+      selecionarRanking(data.id);
+
+    } finally {
+      destravar('ranking', btn);
     }
-
-    fecharModal('modalFormRanking');
-
-    rankingAtual = data;
-    await carregarDados();
-    selecionarRanking(data.id);
   }
 
   async function excluirRanking() {
 
-    if (!adminLiberado || !rankingEditando) return;
+    if (!sessaoOk || !rankingEditando) return;
 
     if (!await mostrarConfirm(`Excluir o ranking "${rankingEditando.nome}"? Os vínculos e ajustes dele também serão apagados. As classificações dos torneios continuam.`)) return;
 
-    const { error } = await client.from('rankings').delete().eq('id', rankingEditando.id);
+    const btn = document.getElementById('btnExcluirRanking');
+    if (!travar('ranking', btn)) return;
 
-    if (error) {
-      await mostrarAlerta('Erro ao excluir ranking');
-      console.error(error);
-      return;
+    try {
+
+      const { error } = await client.from('rankings').delete().eq('id', rankingEditando.id);
+
+      if (error) {
+        console.error(error);
+        await mostrarAlerta('Não foi possível excluir o ranking. Confira a internet e tente de novo.');
+        return;
+      }
+
+      fecharModal('modalFormRanking');
+      rankingAtual = null;
+      await carregarDados();
+
+    } finally {
+      destravar('ranking', btn);
     }
-
-    fecharModal('modalFormRanking');
-    rankingAtual = null;
-    await carregarDados();
   }
 
   // ---------- torneios do ranking ----------
 
-  function abrirVinculos() {
+  async function abrirVinculos() {
 
-    if (!adminLiberado || !rankingAtual) return;
+    if (!sessaoOk || !rankingAtual) return;
 
-    const meus = new Map(vinculos.filter(v => v.ranking_id === rankingAtual.id).map(v => [String(v.torneio_id), v]));
+    const pedido = ++pedidoJanelaTorneios;
+    const lista = document.getElementById('listaVinculos');
+    const btn = document.getElementById('btnSalvarVinculos');
 
-    document.getElementById('listaVinculos').innerHTML = torneios.length ? torneios.map(t => {
+    vinculosEsperados = vinculos
+      .filter(v => v.ranking_id === rankingAtual.id)
+      .map(v => ({ torneio_id: Number(v.torneio_id), ajuste: Number(v.ajuste_pontos) || 0 }));
+    torneiosDaJanela = null;
+    btn.disabled = true;
+    lista.innerHTML = '<p class="ch-dica">Carregando torneios...</p>';
+    document.getElementById('modalVinculos').classList.add('aberto');
+
+    let torneios, contagem, totais;
+
+    try {
+      [torneios, contagem, totais] = await Promise.all([
+        buscarTodas(() => client.from('torneios').select('id,nome,status,criado_em').order('id', { ascending: false })),
+        buscarTodas(() => client.from('torneio_resultados').select('id,torneio_id').order('id', { ascending: true })),
+        buscarTodas(() => client.from('torneios_totais').select('torneio_id,jogadores').order('torneio_id', { ascending: true }))
+      ]);
+    } catch (erro) {
+      console.error(erro);
+      if (pedido !== pedidoJanelaTorneios) return;
+      // Sem a lista não dá para salvar: "Salvar" com a lista vazia desmarcaria tudo.
+      lista.innerHTML = '<p class="negativo">Não foi possível carregar a lista de torneios.</p><button class="btn-gray" onclick="abrirVinculos()">Tentar de novo</button>';
+      return;
+    }
+
+    if (pedido !== pedidoJanelaTorneios) return;
+
+    const classificados = new Map();
+    contagem.forEach(r => classificados.set(String(r.torneio_id), (classificados.get(String(r.torneio_id)) || 0) + 1));
+    const inscritos = new Map(totais.map(x => [String(x.torneio_id), Number(x.jogadores) || 0]));
+    const meus = new Map(vinculosEsperados.map(v => [String(v.torneio_id), v]));
+
+    torneiosDaJanela = torneios;
+
+    lista.innerHTML = torneios.length ? torneios.map(t => {
 
       const v = meus.get(String(t.id));
-      const qtd = resultados.filter(r => String(r.torneio_id) === String(t.id)).length;
-      const inscritos = inscritosPorTorneio.get(String(t.id)) || 0;
-      const calc = calcularPontosTorneio(rankingAtual, Math.max(inscritos, qtd), v?.ajuste_pontos || 0);
+      const qtd = classificados.get(String(t.id)) || 0;
+      const jogadores = Math.max(inscritos.get(String(t.id)) || 0, qtd);
+      const calc = calcularPontosTorneio(rankingAtual, jogadores, v?.ajuste || 0);
+      const id = Number(t.id);
 
       return `
         <div class="linha-vinculo">
-          <input type="checkbox" class="vinc-check" data-torneio="${escapeHtml(t.id)}" ${v ? 'checked' : ''}>
-          <div class="info">
-            <strong>${escapeHtml(t.nome)}</strong>
-            ${formatarDataHora(t.criado_em)} · ${t.status === 'encerrado' ? 'encerrado' : 'em andamento'} ·
-            ${qtd ? `${Math.max(inscritos, qtd)} jogadores · ${qtd} classificados · ${formatarPontos(calc.total)} pts no total` : '<span class="tag-aviso">sem classificação</span>'}
-          </div>
-          <input type="number" class="vinc-ajuste" data-torneio="${escapeHtml(t.id)}" value="${v ? Number(v.ajuste_pontos) || '' : ''}" placeholder="Ajuste ±" step="1" title="Pontos a mais ou a menos no total deste torneio">
+          <label class="rk-vinculo-marca">
+            <input type="checkbox" class="vinc-check" data-torneio="${id}" ${v ? 'checked' : ''} aria-label="${escapeHtml(t.nome)} conta no ranking">
+            <span class="info">
+              <strong>${escapeHtml(t.nome)}</strong>
+              ${formatarDataHora(t.criado_em)} · ${t.status === 'encerrado' ? 'encerrado' : 'em andamento'} ·
+              ${qtd ? `${jogadores} jogadores · ${qtd} classificados · ${formatarPontos(calc.total)} pts no total` : '<span class="tag-aviso">sem classificação</span>'}
+            </span>
+          </label>
+          <input type="number" class="vinc-ajuste" data-torneio="${id}" value="${v && v.ajuste ? Number(v.ajuste) : ''}" placeholder="Ajuste ±" step="1" title="Pontos a mais ou a menos no total deste torneio" aria-label="Ajuste de pontos de ${escapeHtml(t.nome)}">
         </div>
       `;
     }).join('') : '<p class="ch-vazio">Nenhum torneio cadastrado.</p>';
 
-    document.getElementById('modalVinculos').classList.add('aberto');
+    btn.disabled = false;
   }
 
   async function salvarVinculos() {
 
-    if (!adminLiberado || !rankingAtual) return;
+    if (!sessaoOk || !rankingAtual || !torneiosDaJanela || !vinculosEsperados) return;
 
-    const marcados = Array.from(document.querySelectorAll('#listaVinculos .vinc-check'))
-      .filter(c => c.checked)
-      .map(c => {
-        const torneioId = c.dataset.torneio;
-        const ajuste = document.querySelector(`#listaVinculos .vinc-ajuste[data-torneio="${CSS.escape(torneioId)}"]`).value;
-        return { ranking_id: rankingAtual.id, torneio_id: torneioId, ajuste_pontos: Number(ajuste) || 0 };
-      });
+    const marcados = [];
+
+    for (const c of document.querySelectorAll('#listaVinculos .vinc-check')) {
+      if (!c.checked) continue;
+      const torneioId = Number(c.dataset.torneio);
+      const texto = document.querySelector(`#listaVinculos .vinc-ajuste[data-torneio="${torneioId}"]`).value.trim();
+      const ajuste = texto === '' ? 0 : Number(texto);
+      if (!Number.isInteger(ajuste) || Math.abs(ajuste) > MAX_AJUSTE_TORNEIO) {
+        await mostrarAlerta('Ajuste de torneio inválido: use um número inteiro de -1.000.000 a 1.000.000 (ou deixe vazio).');
+        return;
+      }
+      marcados.push({ torneio_id: torneioId, ajuste });
+    }
+
+    // Vínculo de um torneio que não apareceu na lista continua como estava.
+    const naLista = new Set(torneiosDaJanela.map(t => Number(t.id)));
+    vinculosEsperados.filter(v => !naLista.has(v.torneio_id)).forEach(v => marcados.push(v));
 
     const btn = document.getElementById('btnSalvarVinculos');
-    btn.classList.add('disabled');
+    if (!travar('vinculos', btn)) return;
 
     try {
 
-      const { error: erroApagar } = await client.from('ranking_torneios').delete().eq('ranking_id', rankingAtual.id);
+      const { error } = await client.rpc('salvar_torneios_ranking', {
+        p_ranking_id: rankingAtual.id,
+        p_vinculos: marcados,
+        p_esperado: vinculosEsperados
+      });
 
-      if (erroApagar) throw erroApagar;
-
-      if (marcados.length) {
-        const { error: erroInserir } = await client.from('ranking_torneios').insert(marcados);
-        if (erroInserir) throw erroInserir;
+      if (error) {
+        if (!funcaoAusente(error)) throw error;
+        await salvarVinculosSemFuncao(marcados);
       }
 
       fecharModal('modalVinculos');
@@ -765,35 +905,74 @@
 
     } catch (erro) {
       console.error(erro);
-      await mostrarAlerta('Erro ao salvar torneios do ranking: ' + (erro.message || erro));
+      await mostrarAlerta(mensagemErroBanco(erro, 'Não foi possível salvar os torneios do ranking. Confira a internet e tente de novo.'));
     } finally {
-      btn.classList.remove('disabled');
+      destravar('vinculos', btn);
+    }
+  }
+
+  // Banco sem o sql/029: grava só a diferença (sem apagar tudo antes).
+  async function salvarVinculosSemFuncao(marcados) {
+
+    const desejados = new Map(marcados.map(m => [m.torneio_id, m.ajuste]));
+    const removidos = vinculosEsperados.filter(v => !desejados.has(v.torneio_id)).map(v => v.torneio_id);
+    const antes = new Map(vinculosEsperados.map(v => [v.torneio_id, v.ajuste]));
+    const mudados = marcados
+      .filter(m => !antes.has(m.torneio_id) || antes.get(m.torneio_id) !== m.ajuste)
+      .map(m => ({ ranking_id: rankingAtual.id, torneio_id: m.torneio_id, ajuste_pontos: m.ajuste }));
+
+    if (removidos.length) {
+      const { error } = await client.from('ranking_torneios').delete().eq('ranking_id', rankingAtual.id).in('torneio_id', removidos);
+      if (error) throw error;
+    }
+
+    if (mudados.length) {
+      const { error } = await client.from('ranking_torneios').upsert(mudados, { onConflict: 'ranking_id,torneio_id' });
+      if (error) throw error;
     }
   }
 
   // ---------- ajustes manuais ----------
 
-  function abrirAjustes() {
+  async function abrirAjustes() {
 
-    if (!adminLiberado || !rankingAtual) return;
+    if (!sessaoOk || !rankingAtual) return;
 
-    const nomes = Array.from(new Set([
-      ...classificacaoAtual.map(l => l.jogador),
-      ...jogadores.filter(j => j.ativo !== false).map(j => j.nome)
-    ])).sort((a, b) => a.localeCompare(b));
+    const select = document.getElementById('ajJogador');
 
-    document.getElementById('ajJogador').innerHTML = '<option value="">Selecione o jogador</option>'
-      + nomes.map(n => `<option value="${escapeHtml(n)}">${escapeHtml(n)}</option>`).join('');
-
+    chaveAjuste = null;
     document.getElementById('ajPontos').value = '';
     document.getElementById('ajMotivo').value = '';
-
+    select.innerHTML = '<option value="">Carregando jogadores...</option>';
     renderizarAjustes();
-
     document.getElementById('modalAjustes').classList.add('aberto');
+
+    try {
+      jogadoresAjuste = await buscarTodas(() => client.from('jogadores').select('id,nome,ativo').order('id', { ascending: true }));
+    } catch (erro) {
+      console.error(erro);
+      select.innerHTML = '<option value="">Não foi possível carregar os jogadores</option>';
+      return;
+    }
+
+    // Quem já está no ranking + jogadores ativos.
+    const nomes = new Map(jogadoresAjuste.filter(j => j.ativo !== false).map(j => [String(j.id), j.nome]));
+    classificacaoAtual.forEach(l => { if (l.jogadorId != null) nomes.set(String(l.jogadorId), l.jogador); });
+
+    const opcoes = Array.from(nomes.entries()).sort((a, b) => String(a[1]).localeCompare(String(b[1]), 'pt-BR'));
+
+    select.innerHTML = '<option value="">Selecione o jogador</option>'
+      + opcoes.map(([id, nome]) => `<option value="${escapeHtml(id)}">${escapeHtml(nome)}</option>`).join('');
   }
 
+  // Mudou o jogador, os pontos ou o motivo: é outro ajuste (outra chave).
+  ['ajJogador', 'ajPontos', 'ajMotivo'].forEach(id =>
+    document.getElementById(id).addEventListener('input', () => { chaveAjuste = null; })
+  );
+
   function renderizarAjustes() {
+
+    if (!rankingAtual) return;
 
     const meus = ajustes.filter(a => a.ranking_id === rankingAtual.id);
 
@@ -805,8 +984,8 @@
           <span class="ch-data">${formatarDataHora(a.criado_em)}</span>
         </div>
         <div class="linha-desfazer-valor">
-          <strong class="${a.pontos >= 0 ? 'positivo' : 'negativo'}">${a.pontos > 0 ? '+' : ''}${formatarPontos(a.pontos)}</strong>
-          <button class="btn-red" onclick="removerAjuste(${a.id})">Remover</button>
+          <strong class="${Number(a.pontos) >= 0 ? 'positivo' : 'negativo'}">${Number(a.pontos) > 0 ? '+' : ''}${formatarPontos(a.pontos)}</strong>
+          <button class="btn-red" onclick="removerAjuste(${Number(a.id)}, this)">Remover</button>
         </div>
       </div>
     `).join('') : '<p class="ch-vazio">Nenhum ajuste neste ranking.</p>';
@@ -814,44 +993,92 @@
 
   async function adicionarAjuste() {
 
-    const jogador = document.getElementById('ajJogador').value;
-    const pontos = Number(document.getElementById('ajPontos').value);
+    if (!sessaoOk || !rankingAtual) return;
+
+    const jogadorId = Number(document.getElementById('ajJogador').value);
+    const textoPontos = document.getElementById('ajPontos').value.trim();
+    const pontos = Number(textoPontos);
     const motivo = document.getElementById('ajMotivo').value.trim();
 
-    if (!jogador || !pontos) {
-      await mostrarAlerta('Escolha o jogador e informe os pontos (positivo para somar, negativo para tirar).');
+    if (!jogadorId) {
+      await mostrarAlerta('Escolha o jogador.');
       return;
     }
 
-    const { error } = await client.from('ranking_ajustes').insert([{ ranking_id: rankingAtual.id, jogador, pontos, motivo: motivo || null }]);
-
-    if (error) {
-      await mostrarAlerta('Erro ao adicionar ajuste');
-      console.error(error);
+    if (!textoPontos || !Number.isInteger(pontos) || pontos === 0 || Math.abs(pontos) > MAX_PONTOS_AJUSTE) {
+      await mostrarAlerta('Informe os pontos: número inteiro diferente de zero, de -100.000 a 100.000 (positivo soma, negativo tira).');
       return;
     }
 
-    document.getElementById('ajPontos').value = '';
-    document.getElementById('ajMotivo').value = '';
+    const btn = document.getElementById('btnAdicionarAjuste');
+    if (!travar('ajuste', btn)) return;
 
-    await carregarDados();
-    renderizarAjustes();
+    chaveAjuste = chaveAjuste || gerarChaveOperacao();
+
+    try {
+
+      const { error } = await client.rpc('lancar_ajuste_ranking', {
+        p_ranking_id: rankingAtual.id,
+        p_jogador_id: jogadorId,
+        p_pontos: pontos,
+        p_motivo: motivo || null,
+        p_chave: chaveAjuste
+      });
+
+      if (error) {
+        if (!funcaoAusente(error)) throw error;
+        // Banco sem o sql/029: grava direto (a trava evita o duplo clique).
+        const nome = jogadoresAjuste.find(j => j.id === jogadorId)?.nome || '';
+        const { error: erroInserir } = await client.from('ranking_ajustes')
+          .insert([{ ranking_id: rankingAtual.id, jogador_id: jogadorId, jogador: nome, pontos, motivo: motivo || null }]);
+        if (erroInserir) throw erroInserir;
+      }
+
+      chaveAjuste = null;
+      document.getElementById('ajPontos').value = '';
+      document.getElementById('ajMotivo').value = '';
+
+      await carregarDados();
+      renderizarAjustes();
+
+    } catch (erro) {
+      console.error(erro);
+      if (erroDeRede(erro)) {
+        // Mesma chave no "tentar de novo": o banco não lança duas vezes.
+        await mostrarAlerta('Sem resposta do servidor. Confira a internet e toque em "Adicionar ajuste" de novo: o ajuste não será lançado duas vezes.');
+      } else {
+        chaveAjuste = null;
+        await mostrarAlerta(mensagemErroBanco(erro, 'Não foi possível adicionar o ajuste. Tente de novo.'));
+      }
+    } finally {
+      destravar('ajuste', btn);
+    }
   }
 
-  async function removerAjuste(id) {
+  async function removerAjuste(id, botao) {
+
+    if (!sessaoOk) return;
 
     if (!await mostrarConfirm('Remover este ajuste?')) return;
 
-    const { error } = await client.from('ranking_ajustes').delete().eq('id', id);
+    if (!travar('remover-' + id, botao)) return;
 
-    if (error) {
-      await mostrarAlerta('Erro ao remover ajuste');
-      console.error(error);
-      return;
+    try {
+
+      const { error } = await client.from('ranking_ajustes').delete().eq('id', id);
+
+      if (error) {
+        console.error(error);
+        await mostrarAlerta('Não foi possível remover o ajuste. Confira a internet e tente de novo.');
+        return;
+      }
+
+      await carregarDados();
+      renderizarAjustes();
+
+    } finally {
+      destravar('remover-' + id, botao);
     }
-
-    await carregarDados();
-    renderizarAjustes();
   }
 
   // ---------- início ----------
@@ -865,14 +1092,15 @@
       return;
     }
 
-    adminLiberado = true;
-    document.getElementById('btnNovoRanking').classList.remove('disabled');
+    sessaoOk = true;
+    document.getElementById('btnNovoRanking').disabled = false;
 
     // Uma carga só ao abrir: usa a que o Realtime faz ao conectar (js/comum.js).
+    // Não ouve "torneios": o relógio grava nela a cada nível e recarregaria tudo.
     await iniciarRealtimeComCarga({
       nome: 'ranking-realtime',
-      tabelas: ['rankings', 'ranking_torneios', 'ranking_ajustes', 'torneio_resultados', 'torneios'],
-      aoMudar: () => carregarDados(),
+      tabelas: ['rankings', 'ranking_torneios', 'ranking_ajustes', 'torneio_resultados'],
+      aoMudar: tabelas => carregarDados(tabelas),
       cargaInicial: () => carregarDados()
     });
   })();
