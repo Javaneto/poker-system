@@ -1839,6 +1839,8 @@ tfoot th {
   color: var(--tx-ambar);
 }
 
+.classif-linha .classif-premiado.pago { color: var(--tx-verde); }
+
 .classif-linha .classif-elim {
   flex: 0 1 180px;
   width: 180px;
@@ -2567,6 +2569,8 @@ body.mnu-gaveta .mini-relogio {
   font-size: 11px; font-weight: 800; background: var(--superficie-3); color: var(--apagado);
 }
 .dir-posicao.campeao { background: var(--tint-ambar); color: var(--tx-ambar); }
+.dir-posicao.pago { background: var(--tint-verde); color: var(--tx-verde); }
+@media (max-width: 640px) { .dir-posicao-valor { display: none; } }
 .dir-linha-eliminado td { color: var(--apagado); }
 .dir-linha-eliminado .dir-jogador-nome > span:last-child { text-decoration: line-through; }
 
