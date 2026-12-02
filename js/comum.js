@@ -125,14 +125,28 @@ const MENSAGENS_ERRO_BANCO = {
   VINCULOS_MUDOU: 'Os torneios deste ranking mudaram em outro aparelho. Nada foi gravado: feche e abra "Torneios" de novo.',
   VINCULOS_INVALIDOS: 'Lista de torneios inválida. Feche e abra "Torneios" de novo.',
   AJUSTE_PONTOS_INVALIDO: 'Ajuste do torneio inválido: use um número inteiro de -1.000.000 a 1.000.000.',
-  PONTOS_AJUSTE_INVALIDOS: 'Pontos inválidos: use um número inteiro diferente de zero, de -100.000 a 100.000.'
+  PONTOS_AJUSTE_INVALIDOS: 'Pontos inválidos: use um número inteiro diferente de zero, de -100.000 a 100.000.',
+  // Prêmio pago na eliminação (sql/031). As funções usam o detalhe do banco
+  // (quem já recebeu, em que posição).
+  PAGAMENTO_MUDOU: 'Os prêmios a pagar mudaram (outro aparelho eliminou alguém ou mudou a premiação). Nada foi gravado: confira e tente de novo.',
+  PREMIACAO_INICIADA: 'O torneio já começou a pagar prêmios: não aceita mais registro, rebuy nem add-on, e as entradas não podem ser desfeitas. Para corrigir, desfaça antes as eliminações premiadas.',
+  PREMIO_TOTAL_FIXO: 'O torneio já começou a pagar prêmios: o prêmio total não muda mais. Dá para mudar só a divisão das posições que ainda não receberam.',
+  PREMIO_JA_PAGO: error => error?.hint || 'Essa mudança altera o prêmio de quem já recebeu.',
+  COLOCACAO_PAGA: error => error?.hint || 'Esta colocação já recebeu o prêmio. Para mudar, desfaça a eliminação antes.',
+  DESFAZER_FORA_DE_ORDEM: error => error?.hint || 'Desfaça antes a eliminação de quem saiu depois e já recebeu o prêmio.',
+  PREMIO_JA_FECHADO: error => error?.hint || 'Este prêmio já entrou num fechamento. Reabra a sessão do jogador antes de desfazer.',
+  PREMIO_PAGO_NA_ELIMINACAO: error => error?.hint || 'Este prêmio foi pago na eliminação: desfaça pela eliminação no Diretor.',
+  PREMIO_PAGO_DIFERENTE: error => error?.hint || 'Um prêmio pago na eliminação não confere com a classificação. Confira em Classificação.',
+  NAO_E_PREMIO: 'Esta movimentação não é um prêmio de torneio.'
 };
 
 // Mensagem para o operador: recusa conhecida do banco ou a padrão.
 function mensagemErroBanco(error, padrao) {
   const texto = String(error?.message || '');
   const codigo = Object.keys(MENSAGENS_ERRO_BANCO).find(c => texto.startsWith(c));
-  return codigo ? MENSAGENS_ERRO_BANCO[codigo] : padrao;
+  if (!codigo) return padrao;
+  const mensagem = MENSAGENS_ERRO_BANCO[codigo];
+  return typeof mensagem === 'function' ? mensagem(error) : mensagem;
 }
 
 // ---------------------------------------------------------------------------
@@ -1385,7 +1399,72 @@ async function aposAlteracaoCentral() {
 // Só movimentações em aberto (itens de sessão fechada: reabrir primeiro).
 async function desfazerMovCentral(id) {
 
+  const mov = (centralHistorico.abertas || []).find(m => Number(m.id) === Number(id));
+
+  if (mov && mov.tipo_registro === 'Prêmio' && mov.torneio_id != null) {
+    await desfazerPremioCentral(mov);
+    return;
+  }
+
   if (!await mostrarConfirm('Desfazer esta movimentação? Ela fica guardada no Log e pode ser restaurada.')) return;
+
+  await apagarMovCentral(id);
+}
+
+// Prêmio de torneio (sql/031). Pago na eliminação com o torneio em
+// andamento: desfazer tira o jogador da colocação e ele volta ao torneio
+// (desfazer o 2º também desfaz o campeão). Torneio encerrado: só apaga o
+// lançamento, como antes.
+async function desfazerPremioCentral(mov) {
+
+  const { data: torneio, error: erroTorneio } = await client
+    .from('torneios')
+    .select('nome,status')
+    .eq('id', mov.torneio_id)
+    .maybeSingle();
+
+  const posicao = Number((String(mov.observacao || '').match(/Prêmio (\d+)º lugar/) || [])[1]) || 0;
+  const colocacao = posicao ? `da ${posicao}ª colocação` : 'da colocação';
+  let pergunta = `Desfazer o prêmio de ${mov.jogador} (${formatarMoeda(mov.valor)})?`;
+
+  if (erroTorneio || !torneio) {
+    pergunta += `\n\nSe o torneio ainda estiver em andamento, ${mov.jogador} sai ${colocacao} e volta ao torneio.`;
+  } else if (torneio.status === 'aberto') {
+    pergunta += `\n\nO torneio "${torneio.nome}" ainda está em andamento: ${mov.jogador} sai ${colocacao} e volta ao torneio.`;
+    if (posicao === 2) pergunta += ' O campeão também volta ao torneio e o prêmio dele é desfeito.';
+  } else {
+    pergunta += ' O lançamento fica guardado no Log e pode ser restaurado.';
+  }
+
+  if (!await mostrarConfirm(pergunta)) return;
+
+  const { data, error } = await client.rpc('desfazer_premio_torneio', { p_movimentacao_id: Number(mov.id) });
+
+  // Banco sem o sql/031: apaga o lançamento, como antes.
+  if (funcaoAusente(error)) {
+    await apagarMovCentral(mov.id);
+    return;
+  }
+
+  if (error) {
+    console.error(error);
+    await mostrarAlerta(mensagemErroBanco(error, 'Erro ao desfazer o prêmio. Tente de novo.'));
+    await aposAlteracaoCentral();
+    return;
+  }
+
+  if (data?.desfez_eliminacao) {
+    const campeao = (data.premios_cancelados || []).some(p => Number(p.jogador_id) !== Number(mov.jogador_id));
+    await mostrarAlerta(`${mov.jogador} saiu da ${Number(data.posicao) || posicao}ª colocação e voltou ao torneio. O prêmio foi desfeito.`
+      + (campeao ? ' O campeão também voltou ao torneio e o prêmio dele foi desfeito.' : ''));
+  } else if (data?.repetido) {
+    await mostrarAlerta('Nada foi desfeito: este prêmio já foi desfeito em outro aparelho.');
+  }
+
+  await aposAlteracaoCentral();
+}
+
+async function apagarMovCentral(id) {
 
   const { data, error } = await client
     .from('movimentacoes')

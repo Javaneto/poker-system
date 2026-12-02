@@ -9,6 +9,10 @@
  *     prêmio total. Salva em torneios.premiacao_manual; vazia = estrutura.
  *   - Encerrar: montarEncerramento() monta o que a confirmação mostra e o que
  *     o banco confere (sql/028) antes de lançar os prêmios no Em Aberto.
+ *     Os já pagos na eliminação (sql/031) aparecem à parte e não são
+ *     lançados de novo.
+ *   - Depois do primeiro prêmio pago na eliminação, o total não muda mais e
+ *     as posições pagas ficam travadas (o banco confere).
  *
  * As gravações passam por funções do banco (sql/028): elas conferem a soma
  * contra o prêmio total, recusam torneio encerrado e mudança feita em outro
@@ -152,6 +156,11 @@ function renderizarAjustarPremiacao() {
 
   document.getElementById('apBtnRestaurar').classList.toggle('oculto', !manual);
 
+  // Prêmio já pago na eliminação (sql/031): total fixo, posições pagas travadas.
+  const iniciada = premiacaoIniciada();
+  document.getElementById('apAvisoPagos').classList.toggle('oculto', !iniciada);
+  document.getElementById('apBtnAjustar').classList.toggle('disabled', iniciada);
+
   renderizarLinhasPremiacao();
   renderizarResumoPremiacao();
   renderizarHistoricoAjustes();
@@ -166,23 +175,35 @@ function renderizarLinhasPremiacao() {
     return;
   }
 
-  linhas.innerHTML = apRascunho.map((p, i) => `
+  // Posições já pagas na eliminação ficam travadas. Remover uma posição acima
+  // de uma paga também não dá: as de baixo subiriam e o valor pago mudaria.
+  const pagas = new Map(premiosLancadosTorneio().map(l => [l.posicao, l]));
+  const maiorPaga = Math.max(0, ...pagas.keys());
+
+  linhas.innerHTML = apRascunho.map((p, i) => {
+    const paga = pagas.get(i + 1);
+    const naoRemove = paga || i + 1 <= maiorPaga;
+    return `
     <div class="ap-linha">
       <span class="ap-linha-pos">${i + 1}º</span>
       <input type="number" inputmode="decimal" min="0" step="0.01" aria-label="Valor da ${i + 1}ª posição"
         value="${p.valor == null ? '' : tsCentavos(p.valor) / 100}" placeholder="Restante"
+        ${paga ? 'disabled title="Prêmio já pago: valor travado"' : ''}
         oninput="alterarValorPosicaoPremio(${i}, this.value)">
       <button type="button" class="ap-btn-icone${p.textoAtivo ? ' ativo' : ''}" title="Texto antes do valor (ex.: Bilhete)"
-        aria-label="Texto da ${i + 1}ª posição" aria-pressed="${p.textoAtivo ? 'true' : 'false'}"
+        aria-label="Texto da ${i + 1}ª posição" aria-pressed="${p.textoAtivo ? 'true' : 'false'}" ${paga ? 'disabled' : ''}
         onclick="alternarTextoPosicaoPremio(${i})">${AP_ICONE_TEXTO}</button>
-      <button type="button" class="ap-btn-icone remover" title="Remover posição" aria-label="Remover ${i + 1}ª posição"
+      <button type="button" class="ap-btn-icone remover" title="${naoRemove ? 'Não dá para remover: há prêmio pago nesta posição ou abaixo dela' : 'Remover posição'}"
+        aria-label="Remover ${i + 1}ª posição" ${naoRemove ? 'disabled' : ''}
         onclick="removerPosicaoPremio(${i})">${AP_ICONE_REMOVER}</button>
       ${p.textoAtivo ? `
         <input type="text" class="ap-texto" maxlength="60" placeholder="Ex: Bilhete" aria-label="Texto da ${i + 1}ª posição"
-          value="${escapeHtml(p.texto || '')}" oninput="alterarTextoPosicaoPremio(${i}, this.value)">
+          value="${escapeHtml(p.texto || '')}" ${paga ? 'disabled' : ''} oninput="alterarTextoPosicaoPremio(${i}, this.value)">
       ` : ''}
+      ${paga ? `<span class="ap-linha-pago">Pago a ${escapeHtml(paga.jogador)} na eliminação</span>` : ''}
     </div>
-  `).join('');
+  `;
+  }).join('');
 }
 
 function renderizarResumoPremiacao() {
@@ -427,9 +448,14 @@ async function restaurarPremiacaoAutomatica() {
 
 // ---------- Ajustar (adicionar / subtrair do prêmio total) ----------
 
-function abrirModalAjusteValorPremio() {
+async function abrirModalAjusteValorPremio() {
 
   if (!adminLiberado || !torneioAtual || torneioAtual.status === 'encerrado') return;
+
+  if (premiacaoIniciada()) {
+    await mostrarAlerta(MENSAGENS_ERRO_BANCO.PREMIO_TOTAL_FIXO);
+    return;
+  }
 
   document.getElementById('apAjusteValor').value = '';
   document.getElementById('apAjusteObs').value = '';
@@ -764,10 +790,14 @@ function montarEncerramento() {
 
   const lista = [];
   const linhas = [];
+  const linhasJaPagas = [];
   const semJogador = [];
   const pagamentosAntigos = [];
   const agora = new Date(agoraServidorMs()).toISOString();
+  // Já pagos na eliminação (sql/031): entram na lista, mas não são lançados de novo.
+  const lancados = new Map(premiosLancadosTorneio().map(l => [l.posicao, l]));
   let pagoCent = 0;
+  let jaPagoCent = 0;
   let semJogadorCent = 0;
 
   for (const p of premios) {
@@ -795,6 +825,15 @@ function montarEncerramento() {
     }
 
     pagoCent += valorCent;
+
+    const jaPago = lancados.get(p.posicao);
+
+    if (valorCent > 0 && jaPago && String(jaPago.jogador_id) === String(resultado.jogador_id)) {
+      jaPagoCent += valorCent;
+      linhasJaPagas.push(`${p.posicao}º ${resultado.jogador}: ${premioTexto}`);
+      continue;
+    }
+
     linhas.push(`${p.posicao}º ${resultado.jogador}: ${premioTexto}${valorCent > 0 ? '' : ' (sem valor em dinheiro)'}`);
 
     if (valorCent > 0) {
@@ -816,9 +855,11 @@ function montarEncerramento() {
   return {
     lista,
     linhas,
+    linhasJaPagas,
     semJogador,
     totalCent,
     pagoCent,
+    jaPagoCent,
     semJogadorCent,
     naoDistribuidoCent: totalCent - pagoCent,
     semPremiacao: totalCent > 0 && lista.length === 0,

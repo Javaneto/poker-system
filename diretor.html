@@ -317,6 +317,14 @@
     .ap-secao-titulo h3 { font-size: 15px; margin: 0; }
     .ap-dica { color: var(--apagado); font-size: 13px; margin: 6px 0 10px; }
     .ap-dica:empty { display: none; }
+    .ap-aviso {
+      margin: -6px 0 14px; padding: 10px 12px; border-radius: 10px;
+      background: var(--tint-verde); color: var(--tx-verde); font-size: 13px; font-weight: 600;
+    }
+    .ap-linha-pago { grid-column: 2 / 5; margin-top: -4px; font-size: 12px; font-weight: 700; color: var(--tx-verde); }
+    .ap-linha input:disabled { background: var(--superficie-3); color: var(--apagado); cursor: not-allowed; }
+    .ap-btn-icone:disabled { opacity: .3; cursor: not-allowed; }
+    .ap-btn-icone:disabled:hover { background: transparent; }
 
     .ap-linhas { display: flex; flex-direction: column; gap: 8px; }
     .ap-linha {
@@ -898,6 +906,8 @@
         <span>Ajustar</span>
       </button>
     </div>
+
+    <p id="apAvisoPagos" class="ap-aviso oculto">Já há prêmio pago na eliminação: o prêmio total não muda mais e as posições pagas ficam travadas. Dá para mudar só as posições que ainda não receberam (ex.: acordo na mesa final).</p>
 
     <div class="ap-secao-titulo">
       <h3>Premiação por posição</h3>
@@ -2159,6 +2169,58 @@
     return executarSerial('dados-torneio', carregarDadosAgora).then(agendarRecargaHistoricoJogador);
   }
 
+  // ---- Prêmio pago na eliminação (sql/031) ----
+  // Com o torneio aberto, quem fica numa posição premiada recebe na hora (o
+  // lançamento de Prêmio guarda a posição em premio_posicao). Banco sem o
+  // sql/031 (sem a coluna): a tela usa o caminho antigo (paga no Encerrar).
+  let sem031 = false;
+
+  async function buscarMovimentacoesTorneio(torneioId) {
+    const consultar = colunas => buscarTodas(() => client
+      .from('movimentacoes')
+      .select(colunas)
+      .eq('torneio_id', torneioId)
+      .order('id', { ascending: true }));
+
+    if (!sem031) {
+      try {
+        return await consultar(COLUNAS_MOV + ',premio_posicao');
+      } catch (erro) {
+        if (erro?.code !== '42703') throw erro; // coluna ainda não existe
+        sem031 = true;
+      }
+    }
+
+    return consultar(COLUNAS_MOV);
+  }
+
+  // A tela paga o prêmio na eliminação / Classificação.
+  function pagaNaEliminacao() {
+    return !sem031 && !!torneioAtual && torneioAtual.status === 'aberto';
+  }
+
+  // Prêmios já pagos neste torneio aberto: [{ id, posicao, jogador_id, jogador, valor_cent, fechado }].
+  function premiosLancadosTorneio() {
+    return torneioAtual && torneioAtual.status === 'aberto' ? tsPremiosLancados(movimentacoesTorneio) : [];
+  }
+
+  // Já pagou algum prêmio: prêmio total fixo, sem novas entradas.
+  function premiacaoIniciada() {
+    return premiosLancadosTorneio().length > 0;
+  }
+
+  // Texto da confirmação: quem recebe agora e, no primeiro pagamento, o aviso
+  // de que o prêmio total fica fixo. pagar: [{ posicao, jogador, valor_cent }].
+  function textoPremiosNaHora(pagar) {
+    let texto = `Prêmio lançado agora na conta (Em Aberto):\n${pagar
+      .map(p => `${p.posicao}º ${p.jogador}: ${formatarMoeda(p.valor_cent / 100)}`)
+      .join('\n')}`;
+    if (!premiacaoIniciada()) {
+      texto += `\n\nÉ o primeiro prêmio pago: a partir dele o prêmio total fica fixo em ${formatarMoeda(tsPremioTotal(movimentacoesTorneio, torneioAtual))} e o torneio não aceita mais registro, rebuy nem add-on.`;
+    }
+    return texto;
+  }
+
   // Erro numa consulta interrompe a carga: a tela mantém os dados que tinha
   // (antes uma falha passageira mostrava "Nenhum torneio" e sumia com o
   // relógio) e executarSerial mostra "Erro ao atualizar" no canto.
@@ -2224,11 +2286,7 @@
       const movimentacoesDB = !torneioAtualId
         ? []
         : (mudou('movimentacoes') || trocouTorneio)
-          ? await buscarTodas(() => client
-            .from('movimentacoes')
-            .select(COLUNAS_MOV)
-            .eq('torneio_id', torneioAtualId)
-            .order('id', { ascending: true }))
+          ? await buscarMovimentacoesTorneio(torneioAtualId)
           : movimentacoesTorneio;
 
       jogadores = jogadoresDB || [];
@@ -2693,14 +2751,20 @@
     const partes = [`Encerrar o torneio "${torneioAtual.nome}"? Não será mais possível registrar pagamentos nem mudar a premiação. As colocações premiadas ficam travadas.`];
 
     if (enc.linhas.length > 0) {
-      partes.push(`Prêmios que serão lançados no Em Aberto (abre a comanda de quem não tiver uma aberta):\n${enc.linhas.join('\n')}`);
+      partes.push(`Prêmios que serão lançados agora no Em Aberto (abre a comanda de quem não tiver uma aberta):\n${enc.linhas.join('\n')}`);
+    }
+
+    if (enc.linhasJaPagas.length > 0) {
+      partes.push(`Já pagos na eliminação (não são lançados de novo):\n${enc.linhasJaPagas.join('\n')}`);
     }
 
     if (enc.semJogador.length > 0) {
       partes.push(`Sem jogador na classificação (não serão pagos): ${enc.semJogador.join(', ')}. Para pagar, cancele e defina a colocação em Classificação.`);
     }
 
-    partes.push(`Prêmio total: ${formatarMoeda(enc.totalCent / 100)} · Será pago: ${formatarMoeda(enc.pagoCent / 100)}`);
+    partes.push(enc.jaPagoCent > 0
+      ? `Prêmio total: ${formatarMoeda(enc.totalCent / 100)} · Já pago: ${formatarMoeda(enc.jaPagoCent / 100)} · Será pago agora: ${formatarMoeda((enc.pagoCent - enc.jaPagoCent) / 100)}`
+      : `Prêmio total: ${formatarMoeda(enc.totalCent / 100)} · Será pago: ${formatarMoeda(enc.pagoCent / 100)}`);
 
     if (enc.naoDistribuidoCent > 0) {
       const motivos = [];
@@ -2799,6 +2863,13 @@
       return;
     }
 
+    if (premiacaoIniciada()) {
+      container.classList.add('oculto');
+      semTipo.classList.remove('oculto');
+      semTipo.textContent = 'O torneio já começou a pagar prêmios: não aceita mais registro, rebuy nem add-on. Para corrigir uma entrada, desfaça antes as eliminações premiadas.';
+      return;
+    }
+
     container.classList.remove('oculto');
     semTipo.classList.add('oculto');
 
@@ -2866,10 +2937,19 @@
     const nomesJogadores = Array.from(movsPorJogador.keys())
       .sort((a, b) => (eliminado(a) - eliminado(b)) || (posicaoDe(a) - posicaoDe(b)) || a.localeCompare(b));
 
+    // Prêmio já pago na eliminação: a colocação aparece em verde, com o valor.
+    const premioPagoPorJogador = new Map(premiosLancadosTorneio().map(l => [String(l.jogador_id), l]));
+
     tabela.innerHTML = nomesJogadores.map(nome => {
 
       const movsJogador = movsPorJogador.get(nome);
       const posicao = posicaoDe(nome);
+      const premioPago = premioPagoPorJogador.get(String(movsJogador[0].jogador_id));
+      const pagoAqui = !!premioPago && premioPago.posicao === posicao;
+      // No celular só a posição (verde = pago): o valor está no quadro Premiação.
+      const textoPosicao = pagoAqui
+        ? `${posicao}º<span class="dir-posicao-valor"> · ${formatarMoedaSemZeros(premioPago.valor_cent / 100)}</span>`
+        : `${posicao}º`;
 
       const registro = movsJogador.find(m => m.tipo === 'Registro' || (m.tipo === 'Entrada' && NOMES_BUYIN.includes(m.tipo_registro)));
       const qtdRebuys = movsJogador.filter(m => m.tipo === 'Rebuy' || (m.tipo === 'Entrada' && m !== registro && m.tipo_registro !== 'Add-on')).length;
@@ -2882,7 +2962,7 @@
         <tr class="${posicao > 1 ? 'dir-linha-eliminado' : ''}">
           <td>
             <button type="button" class="dir-jogador-nome" data-nome="${escapeHtml(nome)}" data-jogador-id="${Number(movsJogador[0].jogador_id) || ''}" title="Opções do jogador">
-              ${posicao ? `<span class="dir-posicao${posicao === 1 ? ' campeao' : ''}">${posicao}º</span>` : ''}
+              ${posicao ? `<span class="dir-posicao${posicao === 1 ? ' campeao' : ''}${pagoAqui ? ' pago' : ''}"${pagoAqui ? ` title="Prêmio de ${formatarMoeda(premioPago.valor_cent / 100)} já lançado na conta"` : ''}>${textoPosicao}</span>` : ''}
               <span>${escapeHtml(nome)}</span>
             </button>
           </td>

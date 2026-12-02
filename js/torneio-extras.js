@@ -441,6 +441,8 @@ async function abrirClassificacaoTorneio() {
   const porNome = new Map(salvos.map(r => [r.jogador, r]));
   const travados = jogadoresComColocacaoTravada();
   const inscritos = inscritosDoTorneio();
+  // Torneio aberto: colocação com prêmio já pago (sql/031) também fica travada.
+  const pagos = new Map(premiosLancadosTorneio().map(l => [String(l.jogador_id), l.posicao]));
 
   classificacaoEsperada = salvos.map(r => ({ jogador_id: Number(r.jogador_id), posicao: Number(r.posicao) }));
 
@@ -451,12 +453,14 @@ async function abrirClassificacaoTorneio() {
   classificacaoTorneioAtual = Array.from(nomes.entries())
     .map(([nome, jogadorId]) => {
       const salvo = porNome.get(nome);
+      const pago = !!salvo && pagos.get(String(salvo.jogador_id)) === Number(salvo.posicao);
       return {
         jogador: nome,
         jogador_id: Number(salvo?.jogador_id ?? jogadorId),
         posicao: salvo?.posicao ? String(salvo.posicao) : '',
         eliminado_por: salvo?.eliminado_por || '',
-        travada: !!salvo && travados.has(String(salvo.jogador_id))
+        travada: (!!salvo && travados.has(String(salvo.jogador_id))) || pago,
+        pago
       };
     })
     .sort((a, b) => (Number(a.posicao) || 999999) - (Number(b.posicao) || 999999) || a.jogador.localeCompare(b.jogador));
@@ -480,9 +484,9 @@ function renderizarClassificacao() {
   lista.innerHTML = classificacaoTorneioAtual.map((c, i) => `
     <div class="classif-linha">
       <input type="number" min="1" step="1" inputmode="numeric" class="classif-pos" value="${escapeHtml(c.posicao)}" placeholder="Pos." data-i="${i}"
-        ${c.travada ? 'disabled title="Colocação premiada: o torneio já foi encerrado"' : ''}
+        ${c.travada ? `disabled title="${c.pago ? 'Prêmio já pago: para mudar, desfaça a eliminação no Diretor' : 'Colocação premiada: o torneio já foi encerrado'}"` : ''}
         oninput="classificacaoTorneioAtual[${i}].posicao = this.value; atualizarTotaisRankingClassif()">
-      <strong class="classif-nome">${escapeHtml(c.jogador)}${c.travada ? '<span class="classif-premiado">Premiado · travado</span>' : ''}</strong>
+      <strong class="classif-nome">${escapeHtml(c.jogador)}${c.pago ? '<span class="classif-premiado pago">Prêmio pago · travado</span>' : c.travada ? '<span class="classif-premiado">Premiado · travado</span>' : ''}</strong>
       <select class="classif-elim" data-i="${i}" ${c.travada ? 'disabled' : ''} onchange="classificacaoTorneioAtual[${i}].eliminado_por = this.value" title="Eliminado por">
         <option value="">Eliminado por...</option>
         ${nomes.filter(n => n !== c.jogador).map(n => `<option value="${escapeHtml(n)}" ${n === c.eliminado_por ? 'selected' : ''}>${escapeHtml(n)}</option>`).join('')}
@@ -562,19 +566,49 @@ async function salvarClassificacaoTorneio() {
     ajuste: Number(r.ajuste) || 0
   }));
 
+  // Torneio aberto (sql/031): quem ficou numa posição premiada e ainda não
+  // recebeu é pago ao salvar. A confirmação mostra quem e quanto; o banco
+  // confere e recusa se mudou.
+  let esperados = null;
+
+  if (pagaNaEliminacao()) {
+    const novas = comPosicao.map(c => ({ jogador: c.jogador, jogador_id: Number(c.jogador_id), posicao: c.posicao }));
+    esperados = tsPremiosPendentes(premiosTorneioAtual(), novas, movimentacoesTorneio);
+    if (esperados.length > 0 && !await mostrarConfirm(`Salvar a classificação?\n\n${textoPremiosNaHora(esperados)}`)) return;
+  }
+
   const btn = document.getElementById('btnSalvarClassificacao');
   salvandoClassificacao = true;
   travarBotao(btn, true);
 
   let error = null;
+  let data = null;
+  let aviso = '';
 
   try {
-    ({ error } = await client.rpc('salvar_classificacao_torneio', {
-      p_torneio_id: torneioAtual.id,
-      p_resultados: resultados,
-      p_esperado: classificacaoEsperada,
-      p_rankings: rankings
-    }));
+    if (esperados) {
+      ({ data, error } = await client.rpc('salvar_classificacao_pagando', {
+        p_torneio_id: torneioAtual.id,
+        p_resultados: resultados,
+        p_esperado: classificacaoEsperada,
+        p_rankings: rankings,
+        p_premios_esperados: esperados.map(p => ({ posicao: p.posicao, jogador_id: p.jogador_id, valor_cent: p.valor_cent }))
+      }));
+      if (funcaoAusente(error)) {
+        sem031 = true;
+        if (esperados.length > 0) aviso = '\n\nO banco ainda não paga na hora (falta rodar o sql/031): os prêmios serão lançados no Encerrar.';
+      }
+    }
+
+    if (!esperados || funcaoAusente(error)) {
+      ({ error } = await client.rpc('salvar_classificacao_torneio', {
+        p_torneio_id: torneioAtual.id,
+        p_resultados: resultados,
+        p_esperado: classificacaoEsperada,
+        p_rankings: rankings
+      }));
+      data = null;
+    }
 
     if (funcaoAusente(error)) error = await salvarClassificacaoSemFuncao(comPosicao);
   } catch (erro) {
@@ -587,6 +621,7 @@ async function salvarClassificacaoTorneio() {
   if (error) {
     console.error(error);
     await mostrarAlerta(mensagemErroGravar(error, 'Erro ao salvar a classificação. Tente de novo.'));
+    if (/^PAGAMENTO_MUDOU/.test(String(error.message || ''))) await carregarDados();
     return;
   }
 
@@ -594,10 +629,12 @@ async function salvarClassificacaoTorneio() {
   await carregarDados();
 
   const contam = rankingsClassificacao.filter(r => r.conta);
+  const pagosAgora = Array.isArray(data?.pagos) ? data.pagos.length : 0;
+  const textoPagos = pagosAgora > 0 ? ` ${pagosAgora} prêmio(s) lançado(s) na conta.` : '';
 
-  await mostrarAlerta(contam.length > 0
-    ? `Classificação salva (${comPosicao.length} jogador(es)). Conta no Ranking: ${contam.map(r => r.ranking.nome).join(', ')}.`
-    : `Classificação salva (${comPosicao.length} jogador(es)). Marque um ranking em "Pontos no Ranking" para este torneio contar.`);
+  await mostrarAlerta((contam.length > 0
+    ? `Classificação salva (${comPosicao.length} jogador(es)).${textoPagos} Conta no Ranking: ${contam.map(r => r.ranking.nome).join(', ')}.`
+    : `Classificação salva (${comPosicao.length} jogador(es)).${textoPagos} Marque um ranking em "Pontos no Ranking" para este torneio contar.`) + aviso);
 }
 
 // Banco sem o sql/028: apaga e grava de novo (as colocações já foram
@@ -649,6 +686,9 @@ async function salvarClassificacaoSemFuncao(comPosicao) {
 // sobra um jogador só, ele recebe a 1ª colocação. O banco calcula a posição
 // com o torneio travado (sql/028): dois toques rápidos ou dois aparelhos não
 // dão a mesma posição a dois jogadores.
+// Torneio aberto (sql/031): eliminado numa posição premiada recebe o prêmio
+// na conta na mesma gravação (o campeão junto com o 2º). Desfazer cancela o
+// prêmio e só vale de trás para frente entre os já pagos.
 
 // Erro na leitura interrompe a carga do Diretor (a tela mantém as colocações
 // que tinha), em vez de zerar a lista: com ela zerada, a próxima eliminação
@@ -694,6 +734,8 @@ function abrirMenuJogadorTorneio(botao) {
   const proxima = tsProximaPosicaoEliminacao(registrados.length, resultadosTorneio);
   const registrado = registrados.includes(nome);
   const travada = posicao && jogadoresComColocacaoTravada().has(String(resultado?.jogador_id ?? jogadorId));
+  const premioPago = posicao && premiosLancadosTorneio()
+    .some(l => l.posicao === posicao && String(l.jogador_id) === String(resultado?.jogador_id ?? jogadorId));
 
   let opcoes;
 
@@ -702,16 +744,20 @@ function abrirMenuJogadorTorneio(botao) {
   } else if (posicao) {
     opcoes = `<button type="button" class="menu-ctx-item" data-acao="desfazer">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7v6h6"/><path d="M21 17a9 9 0 0 0-15-6.7L3 13"/></svg>
-      <span>Desfazer ${posicao === 1 ? 'campeão' : 'eliminação'} (${posicao}º)</span>
+      <span>Desfazer ${posicao === 1 ? 'campeão' : 'eliminação'} (${posicao}º)${premioPago ? ' e o prêmio' : ''}</span>
     </button>`;
   } else if (!registrado) {
     opcoes = '<div class="menu-ctx-vazio">Jogador sem registro (Buy-in) neste torneio.</div>';
   } else if (!proxima) {
     opcoes = '<div class="menu-ctx-vazio">Todas as colocações já foram preenchidas.</div>';
   } else {
+    // Posição premiada: o menu já mostra o prêmio que será pago na hora.
+    const premio = pagaNaEliminacao()
+      ? (simularEliminacaoTorneio(nome, jogadorId)?.pagar || []).find(p => String(p.jogador_id) === String(jogadorId))
+      : null;
     opcoes = `<button type="button" class="menu-ctx-item perigo" data-acao="eliminar">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M15 9l-6 6M9 9l6 6"/></svg>
-      <span>Eliminar jogador (${proxima}º lugar)</span>
+      <span>Eliminar jogador (${proxima}º lugar${premio ? ` · recebe ${escapeHtml(formatarMoeda(premio.valor_cent / 100))}` : ''})</span>
     </button>`;
   }
 
@@ -760,6 +806,20 @@ document.addEventListener('keydown', e => { if (e.key === 'Escape') fecharMenuJo
 window.addEventListener('scroll', fecharMenuJogadorTorneio, true);
 window.addEventListener('resize', fecharMenuJogadorTorneio);
 
+// Simula a eliminação com as colocações da tela (mesma regra do banco) e
+// separa o que será pago na hora (sql/031): o prêmio da posição do eliminado
+// e o do campeão, quando ele é definido agora.
+// Devolve { posicao, campeao, resultados, pagar } ou null sem posição livre.
+function simularEliminacaoTorneio(nome, jogadorId) {
+  const registrados = Array.from(inscritosDoTorneio(), ([jogador, id]) => ({ jogador, jogador_id: Number(id) }));
+  const sim = tsSimularEliminacao(registrados, resultadosTorneio, nome, jogadorId);
+  if (!sim) return null;
+  const posicoes = new Set([sim.posicao, 1]);
+  const pagar = tsPremiosPendentes(premiosTorneioAtual(), sim.resultados, movimentacoesTorneio)
+    .filter(p => posicoes.has(p.posicao));
+  return { ...sim, pagar };
+}
+
 function eliminarJogadorTorneio(nome, jogadorId) {
 
   if (!adminLiberado || !torneioAtual) return Promise.resolve();
@@ -769,12 +829,41 @@ function eliminarJogadorTorneio(nome, jogadorId) {
   return enfileirarEliminacao(async () => {
 
     let error = null;
+    let aviso = '';
+    // null: sem pagamento na hora (banco sem o sql/031 ou torneio encerrado).
+    let esperados = null;
+
+    // Dentro da fila: as colocações já incluem a eliminação anterior.
+    if (pagaNaEliminacao() && torneioAtual.id === torneioId) {
+      const sim = simularEliminacaoTorneio(nome, jogadorId);
+      esperados = sim ? sim.pagar : [];
+      if (esperados.length > 0) {
+        const pergunta = `Eliminar ${nome} em ${sim.posicao}º?`
+          + (sim.campeao ? `\n${sim.campeao.jogador} fica sozinho e é o campeão.` : '')
+          + `\n\n${textoPremiosNaHora(esperados)}`;
+        if (!await mostrarConfirm(pergunta)) return;
+      }
+    }
 
     try {
-      ({ error } = await client.rpc('eliminar_jogador_torneio', {
-        p_torneio_id: torneioId,
-        p_jogador_id: Number(jogadorId)
-      }));
+      if (esperados) {
+        ({ error } = await client.rpc('eliminar_jogador_pagando', {
+          p_torneio_id: torneioId,
+          p_jogador_id: Number(jogadorId),
+          p_premios_esperados: esperados.map(p => ({ posicao: p.posicao, jogador_id: p.jogador_id, valor_cent: p.valor_cent }))
+        }));
+        if (funcaoAusente(error)) {
+          sem031 = true;
+          if (esperados.length > 0) aviso = 'O banco ainda não paga na eliminação (falta rodar o sql/031): o prêmio será lançado no Encerrar.';
+        }
+      }
+
+      if (!esperados || funcaoAusente(error)) {
+        ({ error } = await client.rpc('eliminar_jogador_torneio', {
+          p_torneio_id: torneioId,
+          p_jogador_id: Number(jogadorId)
+        }));
+      }
 
       if (funcaoAusente(error)) error = await eliminarSemFuncao(nome);
     } catch (erro) {
@@ -784,6 +873,8 @@ function eliminarJogadorTorneio(nome, jogadorId) {
     if (error) {
       console.error(error);
       await mostrarAlerta(mensagemErroGravar(error, 'Erro ao eliminar o jogador. Tente de novo.'));
+    } else if (aviso) {
+      await mostrarAlerta(aviso);
     }
 
     await carregarDados();
@@ -826,10 +917,35 @@ async function desfazerEliminacaoTorneio(nome, jogadorId, { semConfirmar = false
   const resultado = resultadosTorneio.find(r => String(r.jogador_id) === String(jogadorId) || r.jogador === nome);
   const posicao = Number(resultado?.posicao) || 0;
 
+  // Prêmios pagos na eliminação (sql/031): o dele e, se ele não for o
+  // campeão, o do campeão (que perde o 1º) são cancelados juntos.
+  const lancados = premiosLancadosTorneio();
+  const premioDele = lancados.find(l => l.posicao === posicao && String(l.jogador_id) === String(resultado?.jogador_id ?? jogadorId));
+  const premioCampeao = posicao > 1 ? lancados.find(l => l.posicao === 1) : null;
+
+  // De trás para frente: quem saiu depois dele e já recebeu vem antes.
+  const saiuDepois = posicao > 1
+    ? lancados.filter(l => l.posicao > 1 && l.posicao < posicao).sort((a, b) => a.posicao - b.posicao)[0]
+    : null;
+
+  if (saiuDepois) {
+    await mostrarAlerta(`${saiuDepois.jogador} (${saiuDepois.posicao}º) saiu depois e já recebeu o prêmio. Desfaça antes a eliminação de quem saiu por último (de trás para frente).`);
+    return;
+  }
+
+  const fechado = [premioDele, premioCampeao].find(l => l?.fechado);
+
+  if (fechado) {
+    await mostrarAlerta(`${fechado.jogador} já fez o fechamento com este prêmio. Reabra a sessão dele no Histórico (Sessões finalizadas) antes de desfazer.`);
+    return;
+  }
+
   if (!semConfirmar) {
-    const pergunta = posicao === 1
+    let pergunta = posicao === 1
       ? `Desfazer o campeão (${nome})?`
       : `Desfazer a eliminação de ${nome} (${posicao}º)?${torneioAtual.status !== 'encerrado' ? ' As colocações de quem saiu depois dele são ajustadas.' : ''}`;
+    if (premioDele) pergunta += `\n\nO prêmio de ${formatarMoeda(premioDele.valor_cent / 100)} lançado na conta de ${nome} é cancelado e ele volta ao torneio.`;
+    if (premioCampeao) pergunta += `\nO campeão (${premioCampeao.jogador}) também volta ao torneio e o prêmio dele (${formatarMoeda(premioCampeao.valor_cent / 100)}) é cancelado.`;
     if (!await mostrarConfirm(pergunta)) return;
   }
 

@@ -344,6 +344,62 @@ function tsTextoPremio(premio, formatar) {
   return formatar(valor);
 }
 
+// ---------------------------------------------------------------------------
+// Prêmio pago na eliminação (sql/031)
+// ---------------------------------------------------------------------------
+// Com o torneio aberto, quem fica numa posição premiada (eliminação ou
+// Classificação) recebe na hora: um lançamento de Prêmio com a posição em
+// premio_posicao. As contas abaixo mostram ao diretor o que vai ser pago; o
+// banco faz a mesma conta e recusa se não bater.
+
+// Prêmios já pagos pelo torneio: [{ id, posicao, jogador_id, jogador, valor_cent, fechado }].
+function tsPremiosLancados(movs) {
+  return (movs || [])
+    .filter(m => m.tipo_registro === 'Prêmio' && Number(m.premio_posicao) > 0)
+    .map(m => ({
+      id: m.id,
+      posicao: Number(m.premio_posicao),
+      jogador_id: Number(m.jogador_id),
+      jogador: m.jogador,
+      valor_cent: tsCentavos(m.valor),
+      fechado: !!m.sessao_finalizada_em
+    }))
+    .sort((a, b) => b.posicao - a.posicao);
+}
+
+// Posições com dinheiro, com jogador na classificação e ainda sem prêmio
+// pago, da pior para a melhor: [{ posicao, jogador_id, jogador, valor_cent }].
+function tsPremiosPendentes(premios, resultados, movs) {
+  const pagas = new Set(tsPremiosLancados(movs).map(l => l.posicao));
+  const porPosicao = new Map((resultados || []).map(r => [Number(r.posicao), r]));
+  return (premios || [])
+    .filter(p => tsCentavos(p.valor) > 0 && !pagas.has(p.posicao) && porPosicao.has(p.posicao))
+    .map(p => {
+      const r = porPosicao.get(p.posicao);
+      return { posicao: p.posicao, jogador_id: Number(r.jogador_id), jogador: r.jogador, valor_cent: tsCentavos(p.valor) };
+    })
+    .sort((a, b) => b.posicao - a.posicao);
+}
+
+// Colocações depois de eliminar um jogador, com a regra do banco (sql/028):
+// a pior posição livre (de N até 2); se sobrar um jogador e o 1º estiver
+// livre, ele vira o campeão. registrados: [{ jogador, jogador_id }].
+// Devolve { posicao, campeao, resultados } ou null se não há posição livre.
+function tsSimularEliminacao(registrados, resultados, jogador, jogadorId) {
+  const lista = (resultados || []).map(r => ({ ...r }));
+  const posicao = tsProximaPosicaoEliminacao(registrados.length, lista);
+  if (!posicao) return null;
+  lista.push({ jogador, jogador_id: Number(jogadorId), posicao });
+  const fora = new Set(lista.filter(r => Number(r.posicao) > 1).map(r => String(r.jogador_id)));
+  const restantes = registrados.filter(r => !fora.has(String(r.jogador_id)));
+  let campeao = null;
+  if (!lista.some(r => Number(r.posicao) === 1) && restantes.length === 1) {
+    campeao = { jogador: restantes[0].jogador, jogador_id: Number(restantes[0].jogador_id) };
+    lista.push({ ...campeao, posicao: 1 });
+  }
+  return { posicao, campeao, resultados: lista };
+}
+
 // Colocações para quem ainda não tem: as piores posições livres primeiro, na
 // ordem da lista, nunca acima de "menorPosicao" (o 1º nunca é preenchido
 // automaticamente: o campeão sai da última eliminação ou é digitado).
