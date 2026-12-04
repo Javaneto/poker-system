@@ -140,7 +140,13 @@ function hjGarantirModais() {
 
     <div id="modalFechamento" class="modal-overlay">
       <div class="modal-box hj-modal-fechamento">
-        <h2 id="fechamentoTitulo">Fechamento</h2>
+        <div class="hj-titulo-fechamento">
+          <h2 id="fechamentoTitulo">Fechamento</h2>
+          <button type="button" id="btnCopiarExtrato" class="btn-gray btn-com-icone hj-btn-copiar disabled" title="Copiar o extrato completo para enviar no WhatsApp" onclick="hjCopiarExtratoFechamento()">
+            ${HJ_ICONE_COPIAR}
+            <span id="btnCopiarExtratoTexto">Copiar extrato</span>
+          </button>
+        </div>
 
         <div id="fechamentoCarregando" class="hj-dica">Carregando saldo do jogador...</div>
 
@@ -377,7 +383,8 @@ function fecharHistoricoJogador() {
 
 const HJ_ICONE_ENTROU = `<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v14M6 12l6 6 6-6"/></svg>`;
 const HJ_ICONE_SAIU = `<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20V6M6 12l6-6 6 6"/></svg>`;
-const HJ_ICONE_IMPRIMIR = `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 9V3.8c0-.4.4-.8.8-.8h8.4c.4 0 .8.4.8.8V9"/><rect x="3" y="9" width="18" height="8" rx="2.2"/><path d="M7 14h10v6.2c0 .4-.4.8-.8.8H7.8c-.4 0-.8-.4-.8-.8V14Z"/><path d="M10 17.5h4"/><circle cx="17.5" cy="11.8" r=".9" fill="currentColor" stroke="none"/></svg>`;
+const HJ_ICONE_COPIAR = `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4.5A1.5 1.5 0 0 1 3 13.5v-9A1.5 1.5 0 0 1 4.5 3h9A1.5 1.5 0 0 1 15 4.5V5"/></svg>`;
+const HJ_ICONE_IMPRIMIR =`<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 9V3.8c0-.4.4-.8.8-.8h8.4c.4 0 .8.4.8.8V9"/><rect x="3" y="9" width="18" height="8" rx="2.2"/><path d="M7 14h10v6.2c0 .4-.4.8-.8.8H7.8c-.4 0-.8-.4-.8-.8V14Z"/><path d="M10 17.5h4"/><circle cx="17.5" cy="11.8" r=".9" fill="currentColor" stroke="none"/></svg>`;
 
 function hjHtmlLinhaMov(mov, { comTorneio = false } = {}) {
 
@@ -633,6 +640,8 @@ async function hjAbrirFechamento() {
   document.getElementById('fechamentoConteudo').classList.add('oculto');
   document.getElementById('fechAvisoMudou').classList.add('oculto');
   document.getElementById('btnConfirmarFechamento').classList.add('disabled');
+  document.getElementById('btnCopiarExtrato').classList.add('disabled');
+  document.getElementById('btnCopiarExtratoTexto').textContent = 'Copiar extrato';
   document.getElementById('modalFechamento').classList.add('aberto');
 
   let viaBanco = true;
@@ -696,6 +705,7 @@ async function hjAbrirFechamento() {
 
   document.getElementById('fechamentoCarregando').classList.add('oculto');
   document.getElementById('fechamentoConteudo').classList.remove('oculto');
+  document.getElementById('btnCopiarExtrato').classList.remove('disabled');
 
   hjAtualizarFechamento();
 }
@@ -908,6 +918,163 @@ async function hjConfirmarFechamento() {
     if (historicoJogador.fechamento === f) hjAtualizarFechamento();
     else btn.classList.remove('disabled');
   }
+}
+
+// ---------- extrato para WhatsApp ----------
+
+// Quanto a movimentação mexe no saldo do jogador, em centavos (mesma regra de
+// calcularResultadoMovimentacoes). null = não entra na conta (mostra sem sinal).
+function hjEfeitoNoSaldoCentavos(mov) {
+  const c = paraCentavos(mov.valor);
+  if (TIPOS_ENTRADA.includes(mov.tipo)) return mov.pago ? null : -c;
+  if (mov.tipo === 'Saída' || mov.tipo === 'Pagamento') return c;
+  return null;
+}
+
+function hjLinhaExtrato(mov) {
+
+  const efeito = hjEfeitoNoSaldoCentavos(mov);
+  let titulo = hjEhLancamento(mov) ? rotuloLancamento(mov) : mov.tipo;
+  if (mov.pago && TIPOS_ENTRADA.includes(mov.tipo)) titulo += ' (já pago)';
+
+  const valor = efeito === null
+    ? formatarMoeda(Math.abs(Number(mov.valor)))
+    : textoSaldo(deCentavos(efeito));
+
+  let linha = `• ${hjDataCurta(mov.data)} · ${titulo}: ${valor}`;
+  if (mov.observacao) linha += `\n   _${String(mov.observacao).trim()}_`;
+  return linha;
+}
+
+function hjTotalExtrato(movs) {
+  return textoSaldo(calcularResultadoMovimentacoes(movs).resultado);
+}
+
+// Texto do extrato do fechamento, no formato do WhatsApp (*negrito*, _itálico_).
+// Sinal: + soma no saldo do jogador (crédito), - desconta (ele deve).
+function hjTextoExtratoFechamento() {
+
+  const f = historicoJogador.fechamento;
+  if (!f) return '';
+
+  const ids = new Set(f.ids.map(Number));
+  const movs = historicoJogador.movs
+    .filter(m => ids.has(Number(m.id)))
+    .sort((a, b) => new Date(a.data) - new Date(b.data));
+
+  const cash = movs.filter(m => !hjEhLancamento(m) && !m.torneio_id);
+  const torneio = movs.filter(m => !hjEhLancamento(m) && m.torneio_id);
+  const lancamentos = movs.filter(hjEhLancamento);
+
+  const linhas = [
+    '*RPG Poker Club*',
+    '*EXTRATO DE FECHAMENTO*',
+    '',
+    `Jogador: *${f.nome}*`,
+    `Data: ${formatarDataHora(new Date())}`
+  ];
+
+  if (cash.length) {
+    linhas.push('', '*CASH GAME*');
+    cash.forEach(m => linhas.push(hjLinhaExtrato(m)));
+    linhas.push(`Resultado do cash: *${hjTotalExtrato(cash)}*`);
+  }
+
+  if (torneio.length) {
+    linhas.push('', '*TORNEIOS*');
+    const porTorneio = new Map();
+    torneio.forEach(m => {
+      const chave = String(m.torneio_id);
+      if (!porTorneio.has(chave)) porTorneio.set(chave, []);
+      porTorneio.get(chave).push(m);
+    });
+    [...porTorneio.entries()].forEach(([id, lista], i) => {
+      if (i > 0) linhas.push('');
+      linhas.push(`🏆 *${hjNomeTorneio(id)}*`);
+      lista.forEach(m => linhas.push(hjLinhaExtrato(m)));
+      linhas.push(`Resultado: *${hjTotalExtrato(lista)}*`);
+    });
+    if (porTorneio.size > 1) linhas.push('', `Resultado dos torneios: *${hjTotalExtrato(torneio)}*`);
+  }
+
+  if (lancamentos.length) {
+    linhas.push('', '*PAGAMENTOS E COBRANÇAS*');
+    lancamentos.forEach(m => linhas.push(hjLinhaExtrato(m)));
+    linhas.push(`Total: *${hjTotalExtrato(lancamentos)}*`);
+  }
+
+  const totalC = paraCentavos(f.total);
+  const jogadorDeve = totalC < 0;
+  const situacao = totalC === 0 ? 'zerado' : (jogadorDeve ? 'jogador deve ao clube' : 'crédito do jogador');
+
+  linhas.push(
+    '',
+    '━━━━━━━━━━━━━━━',
+    '*RESUMO*',
+    `Saldo anterior: ${textoSaldo(f.saldoAnterior)}`,
+    `Resultado desta sessão: ${textoSaldo(f.sessao)}`,
+    `*Saldo total: ${textoSaldo(f.total)}* (${situacao})`
+  );
+
+  const agoraC = totalC === 0 ? 0 : hjCentavosAgoraFechamento();
+
+  if (agoraC > 0) {
+    const restanteC = jogadorDeve ? totalC + agoraC : totalC - agoraC;
+    linhas.push(
+      `${jogadorDeve ? 'Pago pelo jogador agora' : 'Pago ao jogador agora'}: ${formatarMoeda(deCentavos(agoraC))}`,
+      `*Fica no saldo: ${textoSaldo(deCentavos(restanteC))}*`
+    );
+  }
+
+  linhas.push('', '_+ = crédito do jogador · - = valor que o jogador deve_');
+
+  return linhas.join('\n');
+}
+
+async function hjCopiarParaAreaDeTransferencia(texto) {
+
+  try {
+    await navigator.clipboard.writeText(texto);
+    return true;
+  } catch (e) {
+    // Navegador sem permissão para a área de transferência: jeito antigo.
+    const campo = document.createElement('textarea');
+    campo.value = texto;
+    campo.setAttribute('readonly', '');
+    campo.style.position = 'fixed';
+    campo.style.opacity = '0';
+    document.body.appendChild(campo);
+    campo.select();
+    let ok = false;
+    try { ok = document.execCommand('copy'); } catch (e2) { ok = false; }
+    campo.remove();
+    return ok;
+  }
+}
+
+async function hjCopiarExtratoFechamento() {
+
+  const btn = document.getElementById('btnCopiarExtrato');
+  const f = historicoJogador.fechamento;
+
+  if (!f || btn.classList.contains('disabled')) return;
+
+  if (f.desatualizado) {
+    await mostrarAlerta('Os lançamentos deste jogador mudaram. Cancele e abra o Fechamento de novo antes de copiar o extrato.');
+    return;
+  }
+
+  const ok = await hjCopiarParaAreaDeTransferencia(hjTextoExtratoFechamento());
+
+  if (!ok) {
+    await mostrarAlerta('Não foi possível copiar o extrato neste aparelho.');
+    return;
+  }
+
+  const rotulo = document.getElementById('btnCopiarExtratoTexto');
+  rotulo.textContent = 'Copiado ✓';
+  clearTimeout(btn.hjTimer);
+  btn.hjTimer = setTimeout(() => { rotulo.textContent = 'Copiar extrato'; }, 2500);
 }
 
 // ---------- impressão ----------
