@@ -17,7 +17,6 @@
   <script src="js/historico-jogador.js"></script>
 
   <link rel="stylesheet" href="styles.css">
-  <link rel="stylesheet" href="cash.css">
 
   <style>
     /* Cores do Diretor: apontam para a paleta do tema (styles.css) */
@@ -157,6 +156,11 @@
       line-height: 1.1;
       color: var(--texto);
       font-variant-numeric: tabular-nums;
+    }
+
+    /* Intervalo: relógio em vermelho legível nos dois temas (antes no styles.css com !important) */
+    #relogioContador.relogio-contador-intervalo {
+      color: var(--destaque-texto);
     }
 
     #relogioBlindsAtual {
@@ -340,7 +344,7 @@
     }
     .ap-btn-icone:hover { background: var(--hover); transform: none; box-shadow: none; }
     .ap-btn-icone.ativo { background: var(--tint-azul); color: var(--tx-azul); border-color: transparent; }
-    .ap-btn-icone.remover { color: #dc2626; border-color: transparent; }
+    .ap-btn-icone.remover { color: var(--tx-vermelho); border-color: transparent; }
     .ap-btn-icone.remover:hover { background: var(--tint-vermelho); }
     .ap-btn-icone svg { width: 18px; height: 18px; }
 
@@ -748,7 +752,7 @@
 
 
 <div id="modalConfigTorneioAtual" class="modal-overlay">
-  <div class="modal-box" style="max-width:880px;">
+  <div class="modal-box largura-880">
     <h2>Configurar Torneio</h2>
 
     <div class="secao-config">
@@ -812,7 +816,7 @@
 </div>
 
 <div id="modalEditarPremiacaoTorneio" class="modal-overlay">
-  <div class="modal-box" style="max-width:480px;">
+  <div class="modal-box largura-480">
     <h2>Estrutura de Premiação</h2>
 
     <div class="flex" style="align-items:center;">
@@ -842,7 +846,7 @@
 </div>
 
 <div id="modalEditarValoresTorneio" class="modal-overlay">
-  <div class="modal-box" style="max-width:760px;">
+  <div class="modal-box largura-760">
     <h2>Valores (Buy-in, Rebuy, Add-on...)</h2>
 
     <div class="cabecalho-tipos">
@@ -868,7 +872,7 @@
 </div>
 
 <div id="modalEditarBlindsTorneio" class="modal-overlay">
-  <div class="modal-box" style="max-width:480px;">
+  <div class="modal-box largura-480">
     <h2>Estrutura de Blinds</h2>
 
     <div class="flex" style="align-items:center;">
@@ -941,7 +945,7 @@
 </div>
 
 <div id="modalAjusteValorPremio" class="modal-overlay">
-  <div class="modal-box" style="max-width:420px;">
+  <div class="modal-box largura-420">
     <h2>Ajustar prêmio total</h2>
 
     <div class="hj-tipos-lancamento" role="group" aria-label="Tipo de ajuste">
@@ -977,7 +981,7 @@
 </div>
 
 <div id="modalEstruturas" class="modal-overlay">
-  <div class="modal-box" style="max-width:880px;">
+  <div class="modal-box largura-880">
     <h2 style="margin-bottom:4px;">Estruturas de Torneio</h2>
 
     <p style="color:var(--apagado);font-size:13px;margin-top:0;">
@@ -1042,7 +1046,7 @@
 </div>
 
 <div id="modalTiposPagamento" class="modal-overlay">
-  <div class="modal-box" style="max-width:480px;">
+  <div class="modal-box largura-480">
     <h2>Tipos de Registro/Inscrição</h2>
 
     <p style="color:var(--apagado);font-size:13px;">
@@ -1065,7 +1069,7 @@
 </div>
 
 <div id="modalEstruturasPremiacao" class="modal-overlay">
-  <div class="modal-box" style="max-width:480px;">
+  <div class="modal-box largura-480">
     <h2>Estruturas de Premiação</h2>
 
     <div id="listaEstruturas" style="max-height:220px;overflow-y:auto;margin-bottom:16px;"></div>
@@ -1086,7 +1090,7 @@
 </div>
 
 <div id="modalIntervalo" class="modal-overlay">
-  <div class="modal-box" style="max-width:380px;">
+  <div class="modal-box largura-380">
     <h2>Iniciar Intervalo</h2>
 
     <p style="color:var(--apagado);font-size:13px;margin-top:-4px;">
@@ -1109,7 +1113,7 @@
 </div>
 
 <div id="modalLimitesTorneio" class="modal-overlay">
-  <div class="modal-box" style="max-width:420px;">
+  <div class="modal-box largura-420">
     <h2>Limites por Jogador</h2>
 
     <p style="color:var(--apagado);font-size:13px;margin-top:-4px;">
@@ -1131,7 +1135,7 @@
 </div>
 
 <div id="modalEditarRelogio" class="modal-overlay">
-  <div class="modal-box" style="max-width:420px;">
+  <div class="modal-box largura-420">
     <h2>Editar Relógio</h2>
 
     <p style="color:var(--apagado);margin-bottom:4px;">Nível</p>
@@ -1153,7 +1157,7 @@
 </div>
 
 <div id="modalEstruturasBlinds" class="modal-overlay">
-  <div class="modal-box" style="max-width:480px;">
+  <div class="modal-box largura-480">
     <div class="topbar">
       <h2 style="margin:0;">Estruturas de Blinds</h2>
 
@@ -1173,7 +1177,7 @@
 </div>
 
 <div id="modalEstruturaBlindsForm" class="modal-overlay">
-  <div class="modal-box" style="max-width:640px;">
+  <div class="modal-box largura-640">
     <h2 id="tituloFormularioEstruturaBlinds">Nova Estrutura de Blinds</h2>
 
     <input type="text" id="novaEstruturaBlindsNome" placeholder="Nome (ex: Turbo - NHL)">
@@ -1246,7 +1250,7 @@
 </div>
 
 <div id="modalEscolherBuyIn" class="modal-overlay">
-  <div class="modal-box" style="max-width:380px;">
+  <div class="modal-box largura-380">
     <h2>Qual opção?</h2>
 
     <p id="escolherBuyInResumo" class="modal-resumo"></p>
@@ -1280,7 +1284,7 @@
 </div>
 
 <div id="modalAlerta" class="modal-overlay">
-  <div class="modal-box" style="max-width:380px;">
+  <div class="modal-box largura-380">
     <h2>Aviso</h2>
 
     <p id="alertaMensagem" class="modal-resumo" style="white-space:pre-line;overflow-wrap:anywhere;"></p>
@@ -1294,7 +1298,7 @@
 </div>
 
 <div id="modalConfirm" class="modal-overlay">
-  <div class="modal-box" style="max-width:380px;">
+  <div class="modal-box largura-380">
     <h2>Confirmar</h2>
 
     <p id="confirmMensagem" class="modal-resumo" style="white-space:pre-line;"></p>

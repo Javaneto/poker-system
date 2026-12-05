@@ -82,7 +82,7 @@
     .rel-tabela th { font-size: 12px; color: var(--apagado); text-transform: uppercase; letter-spacing: .03em; }
     .rel-tabela .num { text-align: right; font-variant-numeric: tabular-nums; }
     .rel-tabela tfoot td { font-weight: 800; border-bottom: none; }
-    .rel-tabela a { color: #2563eb; font-weight: 600; text-decoration: none; }
+    .rel-tabela a { color: var(--tx-azul); font-weight: 600; text-decoration: none; }
     .rel-tabela small { display: block; color: var(--apagado); font-size: 12px; }
 
     .rel-painel { display: none; }
@@ -288,7 +288,7 @@
 
 <!-- Alerta / confirmação (funções em js/comum.js; usadas também pelo "Desfazer / Log") -->
 <div id="modalAlerta" class="modal-overlay">
-  <div class="modal-box" style="max-width:380px;">
+  <div class="modal-box largura-380">
     <h2>Aviso</h2>
     <p id="alertaMensagem" class="modal-resumo"></p>
     <div class="modal-acoes"><button class="btn-dark" style="flex:1;" data-fechar-modal onclick="confirmarAlerta()">OK</button></div>
@@ -296,7 +296,7 @@
 </div>
 
 <div id="modalConfirm" class="modal-overlay">
-  <div class="modal-box" style="max-width:380px;">
+  <div class="modal-box largura-380">
     <h2>Confirmar</h2>
     <p id="confirmMensagem" class="modal-resumo"></p>
     <div class="modal-acoes">
@@ -307,7 +307,7 @@
 </div>
 
 <div id="modalDetalheHistorico" class="modal-overlay">
-  <div class="modal-box" style="max-width:400px;">
+  <div class="modal-box largura-400">
     <h2 id="detalheHistoricoTitulo">Detalhe</h2>
 
     <div id="detalheHistoricoConteudo"></div>

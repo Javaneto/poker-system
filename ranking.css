@@ -1,10 +1,6 @@
 /* Página de Ranking (rankings.html) e Ranking público (ranking-publico.html).
-   Cores: as do tema (styles.css). Formulário (.form-grid, .check-linha): styles.css. */
-
-:root {
-  --rk-sobre-destaque: #fff;            /* texto sobre o vermelho de destaque */
-  --rk-botao-tv: rgba(0, 0, 0, .35);     /* botão discreto sobre a faixa da TV */
-}
+   Cores: as do tema (styles.css). Formulário (.form-grid, .check-linha) e a base
+   da etiqueta .tag-aviso: styles.css. */
 
 /* ---- Tela Rankings ---- */
 
@@ -56,7 +52,7 @@
 
 .chip-ranking.ativo {
   background: var(--destaque);
-  color: var(--rk-sobre-destaque);
+  color: var(--texto-sobre-cor);
 }
 
 .chip-ranking .inativo-tag {
@@ -73,10 +69,7 @@
 
 .tag-aviso {
   display: inline-block;
-  font-size: 11px;
-  font-weight: 700;
   padding: 2px 8px;
-  border-radius: 999px;
   background: var(--tint-ambar);
   color: var(--tx-ambar);
 }
@@ -89,8 +82,7 @@
 
 .rk-modal-titulo { margin-bottom: 4px; }
 .rk-quebra { flex-wrap: wrap; }
-.rk-espaco { flex: 1; }
-.rk-flex { flex: 1; }
+.rk-espaco, .rk-flex { flex: 1; }
 .rk-largo { width: 100%; }
 .rk-mb { margin-bottom: 14px; }
 .rk-acoes-fim { margin-top: 14px; }
@@ -334,7 +326,7 @@
   color: var(--texto);
 }
 
-.rk-placar th.pontos-col { color: var(--destaque); }
+.rk-placar th.pontos-col { color: var(--destaque-texto); }
 
 .rk-placar .vazio-col {
   color: var(--apagado);
@@ -374,7 +366,7 @@ body.pub-pagina { display: block; }
   font-weight: 800;
   letter-spacing: 0.08em;
   text-transform: uppercase;
-  color: var(--destaque);
+  color: var(--destaque-texto);
   margin: 0 0 4px;
 }
 
@@ -427,7 +419,7 @@ body.modo-tv .pub-titulos {
   padding: min(1vh, 0.8vw) 2vw;
   border-radius: min(1.6vh, 1.2vw);
   background: linear-gradient(90deg, var(--destaque-escuro), var(--destaque) 50%, var(--destaque-escuro));
-  color: var(--rk-sobre-destaque);
+  color: var(--texto-sobre-cor);
   text-align: center;
 }
 
@@ -448,8 +440,8 @@ body.modo-tv .pub-botoes:hover,
 body.modo-tv .pub-botoes:focus-within { opacity: 1; }
 
 body.modo-tv .pub-tela-cheia {
-  background: var(--rk-botao-tv);
-  color: var(--rk-sobre-destaque);
+  background: rgba(0, 0, 0, .35); /* botão discreto sobre a faixa vermelha */
+  color: var(--texto-sobre-cor);
   font-size: min(1.8vh, 1.4vw);
   padding: 0.4em 0.9em;
 }
@@ -492,6 +484,10 @@ body.modo-tv .pub-rodape { font-size: min(1.6vh, 1.2vw); }
   .podio-pontos { font-size: 12px; }
   .linha-vinculo { flex-wrap: wrap; }
   .linha-vinculo input[type="number"] { width: 100%; margin-bottom: 6px; }
+
+  /* Lista longa no modal: rola o modal inteiro (sem rolagem dentro de rolagem) */
+  .rk-lista-rolavel,
+  .rk-lista-rolavel.rk-baixa { max-height: none; overflow: visible; }
 }
 
 @media (max-width: 480px) {
@@ -510,4 +506,8 @@ body.modo-tv .pub-rodape { font-size: min(1.6vh, 1.2vw); }
   .rk-placar th.vitorias-col { width: 84px; }
   .pos-col { width: 48px; }
   .pos { min-width: 28px; height: 28px; font-size: 13px; }
+
+  /* Ranking sem pontos: a linha de aviso ocupa todas as colunas (inclusive as
+     escondidas) e espremia a coluna Jogador; com layout automático ela cabe. */
+  .rk-placar table:has(td.vazio-col) { table-layout: auto; }
 }
