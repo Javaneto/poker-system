@@ -2798,15 +2798,6 @@
         p_nao_distribuido_cent: enc.naoDistribuidoCent,
         p_chave: chaveEncerramento.chave
       }));
-
-      // Banco sem o sql/028: função antiga (só paga uma vez, mas não confere
-      // os valores no banco).
-      if (funcaoAusente(error)) {
-        ({ error } = await client.rpc('encerrar_torneio_com_premios', {
-          p_torneio_id: String(torneioAtual.id),
-          p_pagamentos: enc.pagamentosAntigos
-        }));
-      }
     } catch (erro) {
       error = erro;
     }

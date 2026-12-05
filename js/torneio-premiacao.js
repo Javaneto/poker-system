@@ -41,7 +41,7 @@ const AP_ICONE_TEXTO = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColo
 const AP_ICONE_REMOVER = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>';
 const AP_ICONE_LIXEIRA = '<svg class="cg-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6M10 11v6M14 11v6"/></svg>';
 
-// Banco sem o sql/028 e sem a função antiga correspondente.
+// Banco sem o sql/028.
 const AP_ERRO_SEM_FUNCAO = {
   code: 'SEM_FUNCAO',
   message: 'O banco ainda não foi atualizado para esta função. Rode o arquivo sql/028_encerramento_torneio.sql no Supabase (SQL Editor) e tente de novo.'
@@ -646,28 +646,10 @@ async function confirmarAjusteValorPremio() {
       p_proxima_posicao: proximaPosicao,
       p_chave: chave
     });
-    return funcaoAusente(r.error) ? ajustarPremioSemFuncao(delta, observacao, proximaPosicao) : r;
+    return funcaoAusente(r.error) ? { error: AP_ERRO_SEM_FUNCAO } : r;
   }, 'Erro ao ajustar o prêmio. Tente de novo.');
 
   if (gravou && proximaPosicao) apEditado = false;
-}
-
-// Banco sem o sql/028: função antiga (sql/011), sem chave de operação.
-async function ajustarPremioSemFuncao(delta, observacao, proximaPosicao) {
-
-  const novaManual = proximaPosicao
-    ? apManualParaSalvar([...apPremiosSalvos(), { valor: delta, texto: '' }])
-    : null;
-
-  const r = await client.rpc('registrar_ajuste_premiacao', {
-    p_torneio_id: String(torneioAtual.id),
-    p_valor: delta,
-    p_observacao: observacao,
-    p_alterar_manual: proximaPosicao,
-    p_premiacao_manual: novaManual
-  });
-
-  return funcaoAusente(r.error) ? { error: AP_ERRO_SEM_FUNCAO } : r;
 }
 
 // O prêmio total fica igual: só a premiação por posição muda (vira manual).
@@ -697,16 +679,7 @@ async function confirmarSubtrairProximaPosicao() {
       p_chave: chave
     });
 
-    if (!funcaoAusente(res.error)) return res;
-
-    // Banco sem o sql/028: função antiga (sql/021).
-    const antiga = await client.rpc('registrar_subtracao_proxima_posicao', {
-      p_torneio_id: String(torneioAtual.id),
-      p_valor: valor,
-      p_observacao: observacao,
-      p_premiacao_manual: r.valores.map(v => ({ valor: v, texto: null }))
-    });
-    return funcaoAusente(antiga.error) ? { error: AP_ERRO_SEM_FUNCAO } : antiga;
+    return funcaoAusente(res.error) ? { error: AP_ERRO_SEM_FUNCAO } : res;
   }, 'Erro ao premiar a próxima posição. Tente de novo.');
 
   if (gravou) apEditado = false;
@@ -775,7 +748,6 @@ async function desfazerAjustePremiacao(id) {
 //   linhas: texto dos premiados; semJogador: posições premiadas sem jogador;
 //   totalCent, pagoCent, semJogadorCent, naoDistribuidoCent;
 //   semPremiacao: há prêmio e nenhuma posição premiada;
-//   pagamentosAntigos: linhas de movimentacoes (banco sem o sql/028);
 //   erro
 // }
 function montarEncerramento() {
@@ -792,8 +764,6 @@ function montarEncerramento() {
   const linhas = [];
   const linhasJaPagas = [];
   const semJogador = [];
-  const pagamentosAntigos = [];
-  const agora = new Date(agoraServidorMs()).toISOString();
   // Já pagos na eliminação (sql/031): entram na lista, mas não são lançados de novo.
   const lancados = new Map(premiosLancadosTorneio().map(l => [l.posicao, l]));
   let pagoCent = 0;
@@ -835,21 +805,6 @@ function montarEncerramento() {
     }
 
     linhas.push(`${p.posicao}º ${resultado.jogador}: ${premioTexto}${valorCent > 0 ? '' : ' (sem valor em dinheiro)'}`);
-
-    if (valorCent > 0) {
-      pagamentosAntigos.push({
-        jogador: resultado.jogador,
-        jogador_id: Number(resultado.jogador_id),
-        tipo: 'Saída',
-        valor: valorCent / 100,
-        modalidade: 'Torneio',
-        tipo_registro: 'Prêmio',
-        torneio_id: torneioAtual.id,
-        pago: false,
-        data: agora,
-        observacao: `Prêmio ${p.posicao}º lugar - ${torneioAtual.nome}${texto ? ` (${texto})` : ''}`
-      });
-    }
   }
 
   return {
@@ -862,7 +817,6 @@ function montarEncerramento() {
     jaPagoCent,
     semJogadorCent,
     naoDistribuidoCent: totalCent - pagoCent,
-    semPremiacao: totalCent > 0 && lista.length === 0,
-    pagamentosAntigos
+    semPremiacao: totalCent > 0 && lista.length === 0
   };
 }
