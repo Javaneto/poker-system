@@ -216,14 +216,14 @@
   const CSS_MODAL = `
   .modal-box { position: relative; }
   .modal-fechar-x {
-    position: absolute; top: 10px; right: 10px; z-index: 2;
-    width: 36px; height: 36px; padding: 0; margin: 0; border: 0; border-radius: 10px;
+    position: absolute; top: 8px; right: 8px; z-index: 2;
+    width: 40px; height: 40px; min-height: 40px; padding: 0; margin: 0; border: 0; border-radius: 10px;
     display: flex; align-items: center; justify-content: center;
     background: transparent; color: var(--apagado, #8b91a0); cursor: pointer; box-shadow: none;
     transition: background .15s ease, color .15s ease;
   }
   .modal-fechar-x:hover { background: var(--superficie-3, #f2f3f7); color: var(--texto, #16181d); }
-  .modal-fechar-x:focus-visible { outline: 2px solid #dc2626; outline-offset: 2px; }
+  .modal-fechar-x:focus-visible { outline: 2px solid var(--destaque, #dc2626); outline-offset: 2px; }
   .modal-fechar-x .mnu-ico { width: 20px; height: 20px; }
   /* Modais acima do menu lateral (z-index 2500) */
   .modal-overlay { z-index: 3000; }
@@ -292,6 +292,99 @@
     overlay.style.zIndex = String(zModalTopo);
   }
 
+  // ---- Botão voltar (celular) fecha o modal de cima, como o ESC ----
+  // Cada camada aberta (modal ou menu-gaveta do celular) ganha uma entrada no
+  // histórico do navegador. O voltar consome essa entrada e fecha a camada de cima
+  // pelo mesmo caminho do X, mantendo a limpeza que cada página faz ao fechar.
+  // Se a camada fechar de outro jeito (X, botão, ESC, tocar fora), a entrada que
+  // sobrou é retirada com history.go(-n), para o próximo voltar não "fazer nada".
+  const historicoCamadas = (function () {
+    const CHAVE = 'rpgPokerCamada';
+    let entradas = 0;            // entradas nossas acima da página
+    let esperandoVolta = false;  // o próximo popstate é do nosso history.go()
+    let agendado = false;
+    let saindo = false;          // indo para outra página: não mexe no histórico
+
+    function camadasAbertas() {
+      let n = Array.from(document.querySelectorAll('.modal-overlay.aberto'))
+        .filter(el => getComputedStyle(el).display !== 'none').length;
+      if (document.body.classList.contains('mnu-aberto')) n++;
+      return n;
+    }
+
+    function sincronizar() {
+      agendado = false;
+      if (esperandoVolta || saindo) return;
+      const abertas = camadasAbertas();
+      while (entradas < abertas) {
+        entradas++;
+        history.pushState({ [CHAVE]: entradas }, '');
+      }
+      if (abertas < entradas) {
+        const sobrando = entradas - abertas;
+        entradas = abertas;
+        esperandoVolta = true;
+        history.go(-sobrando);
+      }
+    }
+
+    // Espera a página terminar o que estava fazendo (fechar um modal e abrir
+    // outro na mesma ação não mexe no histórico).
+    function agendar() {
+      if (agendado) return;
+      agendado = true;
+      setTimeout(sincronizar, 0);
+    }
+
+    function fecharCamadaDoTopo() {
+      const modal = modalDoTopo();
+      if (modal) fecharModalPeloX(modal);
+      else if (document.body.classList.contains('mnu-aberto')) fecharMenu();
+    }
+
+    window.addEventListener('popstate', function (e) {
+      if (esperandoVolta) {
+        esperandoVolta = false;
+        agendar();
+        return;
+      }
+      if (entradas === 0) return;
+      const temNivel = e.state && typeof e.state[CHAVE] === 'number';
+      const nivel = temNivel ? e.state[CHAVE] : entradas - 1;
+      if (nivel >= entradas) {
+        // Avançar (seta "para frente"): volta para onde estava, sem abrir nada.
+        if (nivel > entradas) {
+          esperandoVolta = true;
+          history.go(entradas - nivel);
+        }
+        return;
+      }
+      let fechar = entradas - nivel;
+      entradas = nivel;
+      while (fechar-- > 0) fecharCamadaDoTopo();
+      agendar(); // a camada não fechou (botão travado) ou abriu outra: refaz a entrada
+    });
+
+    // Um botão que fecha o modal e vai para outra página não pode chamar
+    // history.go(): isso cancelaria a navegação.
+    function marcarSaida() {
+      saindo = true;
+      setTimeout(function () { saindo = false; agendar(); }, 3000); // navegação cancelada
+    }
+
+    if (window.navigation && typeof window.navigation.addEventListener === 'function') {
+      window.navigation.addEventListener('navigate', function (e) {
+        if (!e.destination.sameDocument && !e.downloadRequest) marcarSaida();
+      });
+    }
+    window.addEventListener('beforeunload', marcarSaida);
+    window.addEventListener('pageshow', function (e) {
+      if (e.persisted) { saindo = false; agendar(); }
+    });
+
+    return { agendar };
+  })();
+
   // Elemento novo que é (ou contém) um modal. getElementsByClassName é uma
   // consulta ao vivo e barata; evita varrer cada linha de tabela redesenhada.
   function contemModal(n) {
@@ -300,17 +393,23 @@
 
   // Um só observador para os dois casos:
   //   - modal criado depois (Central de Histórico, relatórios do torneio...): ganha o X;
-  //   - modal que acabou de abrir: vai para cima dos outros.
+  //   - modal que acabou de abrir: vai para cima dos outros;
+  //   - modal ou menu que abriu/fechou: acerta as entradas do botão voltar.
   function aoMudarDom(mutacoes) {
     for (const m of mutacoes) {
       if (m.type === 'childList') {
-        m.addedNodes.forEach(n => { if (contemModal(n)) adicionarXNosModais(n); });
+        m.addedNodes.forEach(n => {
+          if (contemModal(n)) { adicionarXNosModais(n); historicoCamadas.agendar(); }
+        });
+        m.removedNodes.forEach(n => { if (contemModal(n)) historicoCamadas.agendar(); });
         continue;
       }
       const el = m.target;
+      if (el === document.body) { historicoCamadas.agendar(); continue; } // menu-gaveta (mnu-aberto)
       if (!el.classList.contains('modal-overlay')) continue;
       const estavaAberto = /(^|\s)aberto(\s|$)/.test(m.oldValue || '');
       if (el.classList.contains('aberto') && !estavaAberto) trazerModalParaFrente(el);
+      historicoCamadas.agendar();
     }
   }
 
@@ -320,6 +419,7 @@
     document.head.appendChild(estilo);
     adicionarXNosModais(document);
     document.querySelectorAll('.modal-overlay.aberto').forEach(trazerModalParaFrente);
+    historicoCamadas.agendar();
     new MutationObserver(aoMudarDom).observe(document.body, {
       childList: true, subtree: true,
       attributes: true, attributeFilter: ['class'], attributeOldValue: true
