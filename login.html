@@ -17,8 +17,8 @@
     <h1 class="login-titulo">RPG Poker Club</h1>
     <p class="login-subtitulo">Faça login para continuar</p>
 
-    <label class="rotulo-campo" for="loginEmail">E-mail</label>
-    <input type="email" id="loginEmail" name="email" autocomplete="username" required>
+    <label class="rotulo-campo" for="loginEmail">Usuário ou e-mail</label>
+    <input type="text" id="loginEmail" name="usuario" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" required>
 
     <label class="rotulo-campo" for="loginSenha">Senha</label>
     <input type="password" id="loginSenha" name="senha" autocomplete="current-password" required>
@@ -64,12 +64,12 @@
       return 'Muitas tentativas. Aguarde um minuto e tente de novo.';
     }
     if (codigo === 'email_not_confirmed') {
-      return 'Este e-mail ainda não foi confirmado.';
+      return 'Esta conta ainda não foi confirmada. Fale com o administrador.';
     }
     if (error.name === 'AuthRetryableFetchError' || !error.status || texto.includes('fetch')) {
       return 'Sem conexão com o servidor. Verifique a internet e tente de novo.';
     }
-    return 'E-mail ou senha incorretos';
+    return 'Usuário ou senha incorretos';
   }
 
   async function verificarSessaoExistente() {
@@ -92,15 +92,18 @@
 
     if (enviandoLogin) return;
 
-    const email = document.getElementById('loginEmail').value.trim();
+    const login = document.getElementById('loginEmail').value.trim();
     const senha = document.getElementById('loginSenha').value;
 
     document.getElementById('loginErro').classList.add('oculto');
 
-    if (!email || !senha) {
-      mostrarErroLogin('Informe e-mail e senha');
+    if (!login || !senha) {
+      mostrarErroLogin('Informe usuário e senha');
       return;
     }
+
+    // Nome de usuário (contas de Configurações > Usuários) ou e-mail (contas antigas).
+    const email = login.includes('@') ? login : login.toLowerCase() + '@' + DOMINIO_LOGIN;
 
     if (!client) {
       mostrarErroLogin('Não foi possível carregar o sistema. Recarregue a página.');
@@ -144,6 +147,11 @@
     e.preventDefault();
     confirmarLogin();
   });
+
+  // Conta sem cadastro ou desativada (js/supabase.js trouxe de volta).
+  if (new URLSearchParams(window.location.search).has('sem_acesso')) {
+    mostrarErroLogin('Seu usuário não tem acesso ao sistema. Fale com o administrador.');
+  }
 
   verificarSessaoExistente();
 

@@ -47,6 +47,56 @@ const client = (function () {
   }
 })();
 
+// Login por nome de usuário: as contas criadas em Configurações > Usuários
+// entram com o e-mail interno "<usuario>@rpgpoker.invalid" (sql/033 e a
+// função "usuarios"). ".invalid" é reservado: ninguém recebe e-mail nele.
+const DOMINIO_LOGIN = 'rpgpoker.invalid';
+
+// Quem está logado e o papel (sql/033): administrador, colaborador ou visitante.
+//   window.usuarioAtual -> { user_id, nome, nome_usuario, papel, ativo } ou null
+//   evento 'rpg:usuario' no document quando carregar (o menu mostra
+//   Configurações só para o administrador)
+// Conta sem cadastro ou desativada: sai e volta ao login com o aviso.
+// Banco sem o sql/033 ou falha passageira: usuarioAtual fica null e nada muda
+// (ninguém fica trancado fora por queda de rede).
+window.usuarioAtual = null;
+
+const usuarioAtualPronto = (function () {
+
+  const semSessao = !!(document.currentScript && document.currentScript.hasAttribute('data-sem-sessao'));
+  const paginaLogin = /(^|\/)login\.html$/i.test(location.pathname);
+
+  if (!client || semSessao || paginaLogin) return Promise.resolve(null);
+
+  return (async function () {
+    try {
+      const { data: sessao } = await client.auth.getSession();
+      if (!sessao || !sessao.session) return null; // cada página manda para o login
+
+      const { data, error } = await client.rpc('meu_usuario');
+
+      if (error) {
+        if (error.code !== 'PGRST202' && error.code !== '42883') console.error('Falha ao ler o usuário:', error);
+        return null;
+      }
+
+      if (!data || data.ativo === false) {
+        try { await client.auth.signOut({ scope: 'local' }); } catch (e) { /* segue para o login */ }
+        window.location.href = 'login.html?sem_acesso=1';
+        return null;
+      }
+
+      window.usuarioAtual = data;
+      document.documentElement.dataset.papel = data.papel;
+      document.dispatchEvent(new CustomEvent('rpg:usuario', { detail: data }));
+      return data;
+    } catch (e) {
+      console.error('Falha ao ler o usuário:', e);
+      return null;
+    }
+  })();
+})();
+
 // Botão "Sair" do menu (js/menu.js chama window.sair).
 // Se o servidor não responder, apaga ao menos a sessão deste aparelho:
 // sem isso o login via a sessão ainda salva e mandava de volta para dentro.
