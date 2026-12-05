@@ -22,7 +22,9 @@ function criarModalExtras(id, conteudoHtml, larguraMax = 820, { fecharAoTocarFor
   el = document.createElement('div');
   el.id = id;
   el.className = 'modal-overlay';
-  el.innerHTML = `<div class="modal-box" style="max-width:${Number(larguraMax)}px;">${conteudoHtml}</div>`;
+  el.innerHTML = `<div class="modal-box">${conteudoHtml}</div>`;
+  // Largura pelo CSSOM (não por atributo style no HTML, que a política CSP bloqueia)
+  el.firstElementChild.style.maxWidth = Number(larguraMax) + 'px';
   if (fecharAoTocarFora) {
     el.addEventListener('click', e => { if (e.target === el) el.classList.remove('aberto'); });
   }
