@@ -15,6 +15,7 @@
     config: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>',
     aberto: '<path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h5"/><path d="M14 3l5 5h-5z"/><path d="M8 9h3M8 13h4"/><circle cx="17" cy="17" r="4.5"/><path d="M17 15v2.2l1.4 1"/>',
     relatorio: '<path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/><path d="M8 18v-2M12 18v-4.5M16 18v-7"/>',
+    ajustes: '<path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/>',
     sair: '<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/>',
     recolher: '<path d="M15 18l-6-6 6-6"/>',
     menu: '<path d="M3 6h18M3 12h18M3 18h18"/>',
@@ -41,7 +42,9 @@
     { rotulo: 'Jogadores', icone: 'jogadores', href: 'jogadores.html' },
     { rotulo: 'Ranking', icone: 'ranking', href: 'rankings.html' },
     { rotulo: 'Relatório', icone: 'relatorio', href: 'relatorio.html' },
-    { rotulo: 'Estruturas de Torneio', icone: 'config', href: 'diretor.html#config', id: 'btnConfigTorneioMenu', paginaAcao: 'diretor.html', acao: 'abrirModalEstruturas' }
+    { rotulo: 'Estruturas de Torneio', icone: 'config', href: 'diretor.html#config', id: 'btnConfigTorneioMenu', paginaAcao: 'diretor.html', acao: 'abrirModalEstruturas' },
+    // Só aparece para o administrador (js/supabase.js avisa o papel: evento 'rpg:usuario').
+    { rotulo: 'Configurações', icone: 'ajustes', href: 'configuracoes.html', soAdmin: true }
   ];
 
   const CSS = `
@@ -72,6 +75,11 @@
   .mnu-item.disabled { opacity: .4; pointer-events: none; }
   .mnu-ico { flex: 0 0 20px; width: 20px; height: 20px; }
   .mnu-rodape { padding: 8px 12px 14px; border-top: 1px solid #1f2330; display: flex; flex-direction: column; gap: 2px; }
+  .mnu-usuario { display: flex; flex-direction: column; padding: 6px 12px 8px; line-height: 1.3; white-space: nowrap; overflow: hidden; }
+  .mnu-usuario-nome { color: #fff; font-size: 13px; font-weight: 700; overflow: hidden; text-overflow: ellipsis; }
+  .mnu-usuario-papel { color: #8b91a0; font-size: 12px; }
+  .mnu-usuario.visitante .mnu-usuario-papel { color: #fbbf24; }
+  body.mnu-recolhido .mnu-usuario { display: none; }
   .mnu-recolher {
     flex: 0 0 40px; width: 40px; height: 40px; min-height: 40px; padding: 0; margin-left: auto;
     justify-content: center; color: #8b91a0;
@@ -123,7 +131,7 @@
   function montarItem(item) {
     const naPaginaDaAcao = item.acao && pagina === item.paginaAcao;
     const ativo = !item.acao && (item.href === pagina || (item.tambem || []).includes(pagina));
-    const classes = 'mnu-item' + (ativo ? ' ativo' : '') + (item.id && naPaginaDaAcao ? ' disabled' : '');
+    const classes = 'mnu-item' + (ativo ? ' ativo' : '') + (item.id && naPaginaDaAcao ? ' disabled' : '') + (item.soAdmin ? ' oculto mnu-so-admin' : '');
     const conteudo = icone(item.icone) + '<span class="mnu-rot">' + item.rotulo + '</span>';
     const atrib = (item.id && naPaginaDaAcao ? ' id="' + item.id + '"' : '') + ' class="' + classes + '" title="' + item.rotulo + '"' + (ativo ? ' aria-current="page"' : '');
 
@@ -151,6 +159,7 @@
           ITENS.map(i => i.grupo ? '<div class="mnu-grupo">' + i.grupo + '</div>' : montarItem(i)).join('') +
         '</div>' +
         '<div class="mnu-rodape">' +
+          '<div class="mnu-usuario oculto" id="mnuUsuario"><span class="mnu-usuario-nome"></span><span class="mnu-usuario-papel"></span></div>' +
           '<button type="button" class="mnu-item" id="mnuSair" title="Sair">' + icone('sair') + '<span class="mnu-rot">Sair</span></button>' +
         '</div>' +
       '</nav>';
@@ -202,6 +211,25 @@
     document.addEventListener('keydown', function (e) {
       if (e.key === 'Escape') fecharMenu();
     });
+
+    document.addEventListener('rpg:usuario', function (e) { mostrarUsuario(e.detail); });
+    if (window.usuarioAtual) mostrarUsuario(window.usuarioAtual);
+  }
+
+  // Quem está logado no rodapé do menu; Configurações só para o administrador.
+  function mostrarUsuario(usuario) {
+    if (!usuario) return;
+    const NOMES_PAPEL = { administrador: 'Administrador', colaborador: 'Colaborador', visitante: 'Visitante · só visualiza' };
+    document.querySelectorAll('#mnuBarra .mnu-so-admin').forEach(function (el) {
+      el.classList.toggle('oculto', usuario.papel !== 'administrador');
+    });
+    const caixa = document.getElementById('mnuUsuario');
+    if (!caixa) return;
+    caixa.querySelector('.mnu-usuario-nome').textContent = usuario.nome || usuario.nome_usuario || '';
+    caixa.querySelector('.mnu-usuario-papel').textContent = NOMES_PAPEL[usuario.papel] || '';
+    caixa.title = (usuario.nome || '') + ' (' + (usuario.nome_usuario || '') + ')';
+    caixa.classList.toggle('visitante', usuario.papel === 'visitante');
+    caixa.classList.remove('oculto');
   }
 
   function abrirMenu() { document.body.classList.add('mnu-aberto'); }

@@ -137,14 +137,38 @@ const MENSAGENS_ERRO_BANCO = {
   PREMIO_JA_FECHADO: error => error?.hint || 'Este prêmio já entrou num fechamento. Reabra a sessão do jogador antes de desfazer.',
   PREMIO_PAGO_NA_ELIMINACAO: error => error?.hint || 'Este prêmio foi pago na eliminação: desfaça pela eliminação no Diretor.',
   PREMIO_PAGO_DIFERENTE: error => error?.hint || 'Um prêmio pago na eliminação não confere com a classificação. Confira em Classificação.',
-  NAO_E_PREMIO: 'Esta movimentação não é um prêmio de torneio.'
+  NAO_E_PREMIO: 'Esta movimentação não é um prêmio de torneio.',
+  // Usuários e permissões (sql/033)
+  SOMENTE_LEITURA: 'Seu usuário só pode visualizar. Peça a um administrador ou colaborador.',
+  SEM_ACESSO: 'Seu usuário não tem acesso ao sistema. Fale com o administrador.',
+  SEM_PERMISSAO: 'Só o administrador pode fazer isso.',
+  ULTIMO_ADMINISTRADOR: 'Precisa ficar pelo menos um administrador ativo.',
+  PROPRIO_USUARIO: error => error?.hint || 'Você não pode tirar o seu próprio acesso de administrador.',
+  NOME_USUARIO_EM_USO: 'Este nome de usuário já está em uso.',
+  NOME_USUARIO_INVALIDO: 'Nome de usuário: 2 a 30 letras minúsculas ou números, podendo separar com ponto, hífen ou sublinhado.',
+  NOME_INVALIDO: 'Informe o nome da pessoa (até 80 letras).',
+  EMAIL_INVALIDO: 'E-mail inválido.',
+  PAPEL_INVALIDO: 'Escolha Administrador, Colaborador ou Visitante.',
+  SENHA_INVALIDA: 'A senha precisa ter de 6 a 72 caracteres.',
+  LOGIN_DIFERENTE: 'O nome de usuário é o login desta conta: para mudar, a função de usuários precisa estar instalada.',
+  USUARIO_NAO_ENCONTRADO: 'Esta conta não existe mais.',
+  // Estorno (sql/034)
+  JUSTIFICATIVA_OBRIGATORIA: 'Informe a justificativa do estorno.',
+  SESSAO_FECHADA: 'Este lançamento já entrou num fechamento. Reabra a sessão em "Sessões finalizadas" antes de estornar.',
+  USE_ESTORNO: 'Lançamentos não são apagados nem têm o valor mudado: use Estornar no Histórico.',
+  MOVIMENTACAO_NAO_ENCONTRADA: 'Este lançamento não existe mais (estornado em outro aparelho).',
+  ESTORNO_NAO_ENCONTRADO: 'Este estorno não existe mais.'
 };
 
 // Mensagem para o operador: recusa conhecida do banco ou a padrão.
 function mensagemErroBanco(error, padrao) {
   const texto = String(error?.message || '');
   const codigo = Object.keys(MENSAGENS_ERRO_BANCO).find(c => texto.startsWith(c));
-  if (!codigo) return padrao;
+  if (!codigo) {
+    // Regra de acesso do banco (sql/033): conta sem permissão para a ação.
+    if (error?.code === '42501' || /row-level security/i.test(texto)) return 'Seu usuário não tem permissão para esta ação.';
+    return padrao;
+  }
   const mensagem = MENSAGENS_ERRO_BANCO[codigo];
   return typeof mensagem === 'function' ? mensagem(error) : mensagem;
 }
@@ -696,6 +720,7 @@ const centralHistorico = {
   log: null,          // { itens, fim } do período atual; null = buscar de novo
   jogadores: null,    // id/nome para a busca nas sessões
   abertas: null,      // movimentações em aberto já baixadas; null = buscar de novo
+  estornos: null,     // { itens, fim } da lista de estornos; null = buscar de novo
   render: 0,          // nº do último desenho pedido (descarta respostas antigas)
   sessoes: []
 };
@@ -813,7 +838,7 @@ function garantirModalCentralHistorico() {
         <span class="ch-cabecalho-ico">${ICONE_CH.historico}</span>
         <div class="ch-cabecalho-texto">
           <h2 id="chTitulo">Histórico / Log</h2>
-          <p>Desfazer, reabrir sessões e restaurar</p>
+          <p>Estornar, reabrir sessões e restaurar</p>
         </div>
         <!-- O X automático do menu.js fica escondido: este é o X do cabeçalho; o Esc continua pelo menu.js. -->
         <button type="button" class="ch-fechar" title="Fechar" aria-label="Fechar" onclick="fecharCentralHistorico()">${ICONE_CH.fechar}</button>
@@ -823,6 +848,7 @@ function garantirModalCentralHistorico() {
         <div class="ch-abas" role="tablist" aria-label="Seções do histórico">
           <button type="button" class="ch-aba" role="tab" data-aba="abertas" onclick="trocarAbaCentralHistorico('abertas')">Em aberto</button>
           <button type="button" class="ch-aba" role="tab" data-aba="sessoes" onclick="trocarAbaCentralHistorico('sessoes')">Sessões finalizadas</button>
+          <button type="button" class="ch-aba" role="tab" data-aba="estornos" onclick="trocarAbaCentralHistorico('estornos')">Estornos</button>
           <button type="button" class="ch-aba" role="tab" data-aba="log" onclick="trocarAbaCentralHistorico('log')">Log</button>
         </div>
         <label class="ch-busca">
@@ -867,16 +893,17 @@ function trocarAbaCentralHistorico(aba) {
   // período). A busca e o filtro, depois, só filtram o que já veio.
   if (aba === 'log') centralHistorico.log = null;
   if (aba === 'abertas') centralHistorico.abertas = null;
+  if (aba === 'estornos') centralHistorico.estornos = null;
 
   document.querySelectorAll('#modalCentralHistorico .ch-aba').forEach(b => {
     b.classList.toggle('ativa', b.dataset.aba === aba);
     b.setAttribute('aria-selected', b.dataset.aba === aba ? 'true' : 'false');
   });
 
-  // O filtro vale para "Em aberto" e "Sessões finalizadas" (o Log é geral).
+  // O filtro vale para "Em aberto" e "Sessões finalizadas" (Estornos e Log são gerais).
   document.getElementById('chFiltroTorneio').classList.toggle(
     'oculto',
-    aba === 'log' || !(centralHistorico.opcoes.torneioId || centralHistorico.opcoes.mesaId)
+    aba === 'log' || aba === 'estornos' || !(centralHistorico.opcoes.torneioId || centralHistorico.opcoes.mesaId)
   );
 
   renderizarAbaCentralHistorico();
@@ -915,6 +942,7 @@ async function renderizarAbaCentralHistorico() {
     if (aba === 'abertas') html = await renderizarAbertasCentral();
     if (aba === 'sessoes') html = await renderizarSessoesCentral();
     if (aba === 'log') html = await renderizarLogCentral();
+    if (aba === 'estornos') html = await renderizarEstornosCentral();
   } catch (erro) {
     console.error(erro);
     html = htmlVazioCentral(`Erro ao carregar: ${escapeHtml(erro.message || String(erro))}`, true);
@@ -991,14 +1019,14 @@ async function renderizarAbertasCentral() {
   }
 
   return `
-    <p class="ch-dica"><strong>${abertas.length}</strong> movimentação(ões) em aberto. Desfazer remove a movimentação; ela fica guardada no Log e pode ser restaurada.</p>
+    <p class="ch-dica"><strong>${abertas.length}</strong> movimentação(ões) em aberto. Estornar tira o lançamento das contas; ele fica na aba Estornos, com a justificativa, e pode ser restaurado.</p>
     <div class="ch-lista">
       ${abertas.map(mov => htmlItemCentral({
         titulo: escapeHtml(mov.jogador),
         detalhe: htmlDetalhesMov(mov) + (somenteTorneio && mov.torneio_id == null ? ' · <em class="ch-obs">sem vínculo com o torneio (pode ser do cash)</em>' : ''),
         data: formatarDataHora(mov.data),
         valor: formatarMoeda(mov.valor),
-        acoes: `<button type="button" class="ch-btn ch-btn-perigo" onclick="desfazerMovCentral(${mov.id})">Desfazer</button>`
+        acoes: `<button type="button" class="ch-btn ch-btn-perigo" onclick="desfazerMovCentral(${mov.id})">Estornar</button>`
       })).join('')}
     </div>
   `;
@@ -1388,6 +1416,7 @@ async function aposAlteracaoCentral() {
 
   centralHistorico.log = null;
   centralHistorico.abertas = null;
+  centralHistorico.estornos = null;
 
   await renderizarAbaCentralHistorico();
 
@@ -1397,18 +1426,114 @@ async function aposAlteracaoCentral() {
 }
 
 // Só movimentações em aberto (itens de sessão fechada: reabrir primeiro).
+// Estornar (sql/034) tira o lançamento das contas e o guarda na aba Estornos,
+// com a justificativa: obrigatória para o Colaborador, opcional para o
+// Administrador. Prêmio pago na eliminação (torneio em andamento) desfaz a
+// eliminação, como antes.
 async function desfazerMovCentral(id) {
 
-  const mov = (centralHistorico.abertas || []).find(m => Number(m.id) === Number(id));
+  const mov = (centralHistorico.abertas || []).find(m => Number(m.id) === Number(id)) || { id };
 
-  if (mov && mov.tipo_registro === 'Prêmio' && mov.torneio_id != null) {
+  if (mov.tipo_registro === 'Prêmio' && mov.torneio_id != null) {
     await desfazerPremioCentral(mov);
     return;
   }
 
-  if (!await mostrarConfirm('Desfazer esta movimentação? Ela fica guardada no Log e pode ser restaurada.')) return;
+  await estornarMovCentral(mov);
+}
 
-  await apagarMovCentral(id);
+async function estornarMovCentral(mov) {
+
+  const papel = window.usuarioAtual?.papel || null;
+  const obrigatoria = papel === 'colaborador';
+  const descricao = mov.jogador
+    ? `${mov.tipo || 'Lançamento'}${mov.tipo_registro && mov.tipo_registro !== mov.tipo ? ' (' + mov.tipo_registro + ')' : ''} de ${formatarMoeda(mov.valor)} de ${mov.jogador}`
+    : 'este lançamento';
+
+  const motivo = await pedirJustificativaEstorno({
+    mensagem: `Estornar ${descricao}? Ele sai das contas e fica na aba Estornos, de onde pode ser restaurado.`,
+    obrigatoria
+  });
+
+  if (motivo === null) return;
+
+  const { data, error } = await client.rpc('estornar_movimentacao', { p_id: Number(mov.id), p_motivo: motivo || null });
+
+  // Banco sem o sql/034: apaga como antes (fica no Log).
+  if (funcaoAusente(error)) {
+    await apagarMovCentral(mov.id);
+    return;
+  }
+
+  if (error) {
+    console.error(error);
+    await mostrarAlerta(mensagemErroBanco(error, 'Erro ao estornar o lançamento. Tente de novo.'));
+    await aposAlteracaoCentral();
+    return;
+  }
+
+  if (data?.repetido) await mostrarAlerta('Este lançamento já tinha sido estornado (em outro aparelho).');
+
+  await aposAlteracaoCentral();
+}
+
+// Pergunta a justificativa do estorno. Devolve o texto ('' = sem
+// justificativa) ou null se cancelou.
+function pedirJustificativaEstorno({ mensagem, obrigatoria }) {
+
+  let modal = document.getElementById('modalJustificativaEstorno');
+
+  if (!modal) {
+    modal = document.createElement('div');
+    modal.id = 'modalJustificativaEstorno';
+    modal.className = 'modal-overlay';
+    modal.innerHTML = `
+      <div class="modal-box largura-420" role="dialog" aria-modal="true" aria-labelledby="justEstornoTitulo">
+        <h2 id="justEstornoTitulo">Estornar lançamento</h2>
+        <p id="justEstornoMensagem" class="modal-resumo"></p>
+        <label class="rotulo-campo" for="justEstornoTexto">Justificativa <span id="justEstornoOpcional">(opcional)</span></label>
+        <textarea id="justEstornoTexto" rows="3" maxlength="300" placeholder="Ex.: lançado no jogador errado"></textarea>
+        <p id="justEstornoErro" class="negativo oculto" role="alert">Informe a justificativa do estorno.</p>
+        <div class="modal-acoes">
+          <button type="button" class="btn-gray" id="justEstornoCancelar" data-fechar-modal>Cancelar</button>
+          <button type="button" class="btn-red" id="justEstornoConfirmar">Estornar</button>
+        </div>
+      </div>`;
+    document.body.appendChild(modal);
+  }
+
+  const texto = document.getElementById('justEstornoTexto');
+  const erro = document.getElementById('justEstornoErro');
+
+  document.getElementById('justEstornoMensagem').textContent = mensagem;
+  document.getElementById('justEstornoOpcional').textContent = obrigatoria ? '(obrigatória)' : '(opcional)';
+  texto.value = '';
+  erro.classList.add('oculto');
+  modal.classList.add('aberto');
+  setTimeout(() => texto.focus(), 50);
+
+  return new Promise(resolve => {
+    const cancelar = document.getElementById('justEstornoCancelar');
+    const confirmar = document.getElementById('justEstornoConfirmar');
+
+    function terminar(valor) {
+      modal.classList.remove('aberto');
+      cancelar.onclick = null;
+      confirmar.onclick = null;
+      resolve(valor);
+    }
+
+    cancelar.onclick = () => terminar(null);
+    confirmar.onclick = () => {
+      const motivo = texto.value.trim();
+      if (obrigatoria && !motivo) {
+        erro.classList.remove('oculto');
+        texto.focus();
+        return;
+      }
+      terminar(motivo);
+    };
+  });
 }
 
 // Prêmio de torneio (sql/031). Pago na eliminação com o torneio em
@@ -1422,6 +1547,12 @@ async function desfazerPremioCentral(mov) {
     .select('nome,status')
     .eq('id', mov.torneio_id)
     .maybeSingle();
+
+  // Torneio encerrado: o prêmio é estornado como qualquer lançamento.
+  if (!erroTorneio && torneio && torneio.status !== 'aberto') {
+    await estornarMovCentral(mov);
+    return;
+  }
 
   const posicao = Number((String(mov.observacao || '').match(/Prêmio (\d+)º lugar/) || [])[1]) || 0;
   const colocacao = posicao ? `da ${posicao}ª colocação` : 'da colocação';
@@ -1443,6 +1574,12 @@ async function desfazerPremioCentral(mov) {
   // Banco sem o sql/031: apaga o lançamento, como antes.
   if (funcaoAusente(error)) {
     await apagarMovCentral(mov.id);
+    return;
+  }
+
+  // Prêmio que não foi pago na eliminação (sql/034): vai para o estorno.
+  if (error && String(error.message || '').startsWith('USE_ESTORNO')) {
+    await estornarMovCentral(mov);
     return;
   }
 
@@ -1508,6 +1645,123 @@ async function reabrirSessaoCentral(idsTexto) {
   }
 
   console.log('Sessão reaberta:', ids);
+
+  await aposAlteracaoCentral();
+}
+
+// Aba Estornos (sql/034): o que foi estornado, com a justificativa, quem
+// estornou e quando. O estorno ativo pode ser restaurado.
+const COLUNAS_ESTORNO = 'id,movimentacao_id,jogador,tipo,tipo_registro,modalidade,valor,data,motivo,estornado_em,estornado_por,restaurado_em,restaurado_por';
+
+async function buscarPaginaEstornosCentral() {
+
+  const estado = centralHistorico.estornos || (centralHistorico.estornos = { itens: [], fim: false });
+  const de = estado.itens.length;
+
+  const { data, error } = await client
+    .from('movimentacoes_estornadas')
+    .select(COLUNAS_ESTORNO)
+    .order('id', { ascending: false })
+    .range(de, de + TAMANHO_PAGINA_LOG - 1);
+
+  if (error) {
+    centralHistorico.estornos = null;
+    throw error;
+  }
+
+  estado.itens.push(...(data || []));
+  estado.fim = (data || []).length < TAMANHO_PAGINA_LOG;
+}
+
+async function verMaisEstornosCentral(botao) {
+  if (botao) {
+    botao.disabled = true;
+    botao.textContent = 'Carregando...';
+  }
+  try {
+    await buscarPaginaEstornosCentral();
+  } catch (erro) {
+    console.error(erro);
+    await mostrarAlerta('Erro ao carregar mais estornos. Tente de novo.');
+  }
+  renderizarAbaCentralHistorico();
+}
+
+async function renderizarEstornosCentral() {
+
+  if (!centralHistorico.estornos) {
+    try {
+      await buscarPaginaEstornosCentral();
+    } catch (error) {
+      if (error.code === 'PGRST205' || error.code === '42P01' || /movimentacoes_estornadas/.test(error.message || '')) {
+        return htmlVazioCentral('A lista de estornos ainda não foi ativada. Rode o arquivo <strong>sql/034_estorno.sql</strong> no Supabase.');
+      }
+      throw error;
+    }
+  }
+
+  const termo = textoBuscaCentral();
+  const estado = centralHistorico.estornos;
+  const itens = estado.itens.filter(e => !termo
+    || movCombinaBusca(e, termo)
+    || normalizarBusca(e.motivo || '').includes(termo)
+    || normalizarBusca(e.estornado_por || '').includes(termo));
+
+  const botaoMais = estado.fim ? '' : htmlVerMaisCentral('verMaisEstornosCentral(this)');
+
+  if (itens.length === 0) {
+    return htmlVazioCentral(termo && !estado.fim ? 'Nada encontrado nos estornos já carregados. Toque em "Ver mais" para procurar nos mais antigos.' : 'Nenhum estorno.') + botaoMais;
+  }
+
+  return `
+    <p class="ch-dica"><strong>${itens.length}</strong> estorno(s)${estado.fim ? '' : ' (os mais recentes)'}. O estorno tira o lançamento das contas; Restaurar devolve o lançamento.</p>
+    <div class="ch-lista">
+    ${itens.map(e => {
+      const restaurado = !!e.restaurado_em;
+      const partes = [escapeHtml(e.tipo || '-')];
+      if (e.tipo_registro && e.tipo_registro !== e.tipo) partes.push(escapeHtml(e.tipo_registro));
+      if (e.modalidade) partes.push(escapeHtml(e.modalidade));
+      if (e.data) partes.push('lançado em ' + formatarDataHora(e.data));
+      const justificativa = e.motivo
+        ? `<br><em class="ch-obs">Justificativa: ${escapeHtml(e.motivo)}</em>`
+        : '<br><em class="ch-obs">Sem justificativa</em>';
+      const restauradoTexto = restaurado
+        ? `<br>Restaurado em ${formatarDataHora(e.restaurado_em)}${e.restaurado_por ? ' · ' + escapeHtml(e.restaurado_por) : ''}`
+        : '';
+
+      return htmlItemCentral({
+        topo: `<span class="ch-badge ch-badge-${restaurado ? 'insert' : 'delete'}">${restaurado ? 'Restaurado' : 'Estornado'}</span>`,
+        titulo: escapeHtml(e.jogador || '-'),
+        detalhe: partes.join(' · ') + justificativa + restauradoTexto,
+        data: formatarDataHora(e.estornado_em) + (e.estornado_por ? ' · ' + escapeHtml(e.estornado_por) : ''),
+        valor: formatarMoeda(e.valor),
+        acoes: restaurado ? '' : `<button type="button" class="ch-btn ch-btn-verde" onclick="restaurarEstornoCentral(${Number(e.id)})">Restaurar</button>`
+      });
+    }).join('')}
+    </div>
+    ${botaoMais}
+  `;
+}
+
+async function restaurarEstornoCentral(idEstorno) {
+
+  const e = (centralHistorico.estornos?.itens || []).find(x => Number(x.id) === Number(idEstorno));
+  const pergunta = e
+    ? `Restaurar ${e.tipo || 'o lançamento'} de ${formatarMoeda(e.valor)} de ${e.jogador}? Ele volta para as contas e para "Em aberto".`
+    : 'Restaurar este lançamento? Ele volta para as contas e para "Em aberto".';
+
+  if (!await mostrarConfirm(pergunta)) return;
+
+  const { data, error } = await client.rpc('restaurar_estorno', { p_estorno_id: Number(idEstorno) });
+
+  if (error) {
+    console.error(error);
+    await mostrarAlerta(mensagemErroBanco(error, 'Erro ao restaurar o lançamento. Tente de novo.'));
+    await aposAlteracaoCentral();
+    return;
+  }
+
+  if (data?.repetido) await mostrarAlerta('Este lançamento já tinha sido restaurado (em outro aparelho).');
 
   await aposAlteracaoCentral();
 }
