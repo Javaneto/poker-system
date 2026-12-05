@@ -10,6 +10,7 @@
   <script src="https://unpkg.com/@supabase/supabase-js@2.119.2/dist/umd/supabase.js" integrity="sha384-A97u3Qnt9GZHURO9YJZRe7VQgGUeFzcv6I1oIGnUTxQrCxnpQMwR0/G8F2zt9abZ" crossorigin="anonymous"></script>
   <script src="js/supabase.js"></script>
   <script src="js/comum.js"></script>
+  <script src="js/relatorio-calculo.js"></script>
 
   <link rel="stylesheet" href="styles.css">
 
@@ -18,8 +19,11 @@
     .rel-abas .aba { min-height: 40px; }
     .rel-aba-em-breve { font-size: 11px; font-weight: 700; opacity: .75; margin-left: 4px; }
 
-    .rel-periodos { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 14px; }
+    .rel-periodos { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin-bottom: 6px; }
     .rel-periodos .aba { min-height: 40px; }
+    .rel-dia { display: inline-flex; align-items: center; gap: 6px; margin: 0; font-size: 13px; color: var(--apagado); }
+    .rel-dia input { width: auto; min-height: 40px; margin: 0; padding: 6px 10px; font-size: 16px; }
+    .rel-intervalo { color: var(--apagado); font-size: 13px; margin: 0 0 14px; }
 
     .rel-kpis {
       display: grid;
@@ -45,6 +49,22 @@
 
     .rel-kpi-valor { font-size: 22px; font-weight: 800; margin-top: 4px; white-space: nowrap; }
     .rel-kpi-detalhe { font-size: 13px; color: var(--apagado-2); margin-top: 2px; }
+
+    .rel-secao { font-size: 15px; margin: 6px 0 10px; color: var(--texto-2); }
+
+    /* Conferência do caixa */
+    .rel-caixa h2 { margin-bottom: 10px; }
+    .rel-caixa-linha { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; padding: 9px 0; border-bottom: 1px solid var(--borda); }
+    .rel-caixa-linha span:first-child { color: var(--texto-2); }
+    .rel-caixa-linha small { color: var(--apagado); font-size: 12px; margin-left: 4px; }
+    .rel-caixa-linha strong { font-variant-numeric: tabular-nums; white-space: nowrap; }
+    .rel-caixa-linha.total { font-weight: 800; }
+    .rel-caixa-linha.total span:first-child { color: var(--texto); }
+    .rel-caixa-linha.saldo { border-bottom: none; font-size: 18px; font-weight: 800; }
+    .rel-nota { color: var(--apagado); font-size: 13px; margin: 10px 0 0; }
+
+    .rel-aviso { text-align: center; padding: 28px 16px; color: var(--apagado); }
+    .rel-aviso p { max-width: 520px; margin: 0 auto 12px; }
 
     .rel-em-breve {
       text-align: center;
@@ -84,6 +104,7 @@
     .rh-tabela td.col-num:last-child { font-weight: 800; }
     .rh-tabela .rh-data { color: var(--apagado); font-size: 13px; white-space: nowrap; font-variant-numeric: tabular-nums; }
     .rh-tabela td .ch-vazio { padding: 24px 0; }
+    .rh-acerto { color: var(--apagado); font-weight: 600; }
 
     .rh-selo {
       display: inline-block;
@@ -102,6 +123,10 @@
     .rh-selo:hover { text-decoration: underline; }
 
     .rh-esqueleto span { display: block; height: 12px; width: 70%; border-radius: 6px; background: var(--superficie-3); animation: ch-pulsar 1.2s ease-in-out infinite; }
+
+    .rd-linha { display: flex; justify-content: space-between; gap: 12px; padding: 6px 0; font-size: 14px; }
+    .rd-linha span:first-child { color: var(--apagado); }
+    .rd-linha strong { font-variant-numeric: tabular-nums; white-space: nowrap; }
 
     @media (max-width: 768px) {
       .rh-filtros { flex-direction: column; align-items: stretch; gap: 8px; }
@@ -126,55 +151,24 @@
     <button type="button" class="aba" role="tab" data-aba="torneios" onclick="trocarAba('torneios')">Torneios<span class="rel-aba-em-breve">em breve</span></button>
   </div>
 
-  <!-- Resumo -->
-  <section class="rel-painel ativo" id="painel-resumo">
-    <div class="rel-periodos" id="periodosResumo">
+  <!-- Período (Resumo e Cash Game) -->
+  <div id="barraPeriodo">
+    <div class="rel-periodos" id="periodosResumo" role="group" aria-label="Período">
       <button type="button" class="aba ativa" data-periodo="hoje" onclick="trocarPeriodo('hoje')">Hoje</button>
+      <button type="button" class="aba" data-periodo="ontem" onclick="trocarPeriodo('ontem')">Ontem</button>
       <button type="button" class="aba" data-periodo="7" onclick="trocarPeriodo('7')">7 dias</button>
       <button type="button" class="aba" data-periodo="30" onclick="trocarPeriodo('30')">30 dias</button>
       <button type="button" class="aba" data-periodo="tudo" onclick="trocarPeriodo('tudo')">Tudo</button>
+      <label class="rel-dia">Dia <input type="date" id="diaResumo" aria-label="Escolher um dia" onchange="escolherDiaResumo(this.value)"></label>
     </div>
+    <p class="rel-intervalo" id="intervaloResumo"></p>
+  </div>
 
-    <div class="rel-kpis">
-      <div class="rel-kpi">
-        <div class="rel-kpi-rotulo">Entradas no Cash</div>
-        <div class="rel-kpi-valor" id="kpiCashEntradas">-</div>
-        <div class="rel-kpi-detalhe" id="kpiCashEntradasQtd"></div>
-      </div>
-      <div class="rel-kpi">
-        <div class="rel-kpi-rotulo">Saídas no Cash</div>
-        <div class="rel-kpi-valor" id="kpiCashSaidas">-</div>
-        <div class="rel-kpi-detalhe" id="kpiCashSaidasQtd"></div>
-      </div>
-      <div class="rel-kpi">
-        <div class="rel-kpi-rotulo">Entradas em Torneios</div>
-        <div class="rel-kpi-valor" id="kpiTorneioEntradas">-</div>
-        <div class="rel-kpi-detalhe" id="kpiTorneioEntradasQtd"></div>
-      </div>
-      <div class="rel-kpi">
-        <div class="rel-kpi-rotulo">Pagamentos recebidos</div>
-        <div class="rel-kpi-valor" id="kpiPagamentos">-</div>
-        <div class="rel-kpi-detalhe" id="kpiPagamentosQtd"></div>
-      </div>
-      <div class="rel-kpi">
-        <div class="rel-kpi-rotulo">Financeiro do Cash</div>
-        <div class="rel-kpi-valor" id="kpiRecolhido">-</div>
-        <div class="rel-kpi-detalhe" id="kpiRecolhidoDetalhe"></div>
-      </div>
-      <div class="rel-kpi">
-        <div class="rel-kpi-rotulo">Sessões finalizadas</div>
-        <div class="rel-kpi-valor" id="kpiSessoes">-</div>
-      </div>
-      <div class="rel-kpi">
-        <div class="rel-kpi-rotulo">Jogadores</div>
-        <div class="rel-kpi-valor" id="kpiJogadores">-</div>
-        <div class="rel-kpi-detalhe">com movimentação no período</div>
-      </div>
+  <!-- Resumo -->
+  <section class="rel-painel ativo" id="painel-resumo">
+    <div id="conteudoResumo">
+      <div class="card rel-aviso" role="status">Carregando...</div>
     </div>
-
-    <p style="color:var(--apagado);font-size:14px;margin-top:0;">
-      Rake e valores de cada mesa estão na aba Cash Game. O relatório por torneio vai aparecer na aba Torneios.
-    </p>
   </section>
 
   <!-- Histórico de Movimentações -->
@@ -208,17 +202,20 @@
 
         <div class="rh-chips" id="periodosHistorico" role="group" aria-label="Período">
           <button type="button" class="ch-chip" data-periodo="hoje" aria-pressed="false" onclick="trocarPeriodoHistorico('hoje')">Hoje</button>
+          <button type="button" class="ch-chip" data-periodo="ontem" aria-pressed="false" onclick="trocarPeriodoHistorico('ontem')">Ontem</button>
           <button type="button" class="ch-chip" data-periodo="7" aria-pressed="false" onclick="trocarPeriodoHistorico('7')">7 dias</button>
           <button type="button" class="ch-chip" data-periodo="30" aria-pressed="false" onclick="trocarPeriodoHistorico('30')">30 dias</button>
           <button type="button" class="ch-chip ativa" data-periodo="tudo" aria-pressed="true" onclick="trocarPeriodoHistorico('tudo')">Tudo</button>
         </div>
 
-        <div class="rh-chips oculto" id="modalidadeHistorico" role="group" aria-label="Modalidade">
+        <div class="rh-chips" id="modalidadeHistorico" role="group" aria-label="Modalidade">
           <button type="button" class="ch-chip ativa" data-modalidade="" aria-pressed="true" onclick="trocarModalidadeHistorico('')">Todos</button>
           <button type="button" class="ch-chip" data-modalidade="cash" aria-pressed="false" onclick="trocarModalidadeHistorico('cash')">Cash</button>
           <button type="button" class="ch-chip" data-modalidade="torneio" aria-pressed="false" onclick="trocarModalidadeHistorico('torneio')">Torneio</button>
         </div>
       </div>
+
+      <p class="ch-dica">Resultado no jogo = quanto saiu − quanto entrou. Toque no nome para ver o acerto da sessão. O dia do clube vira às 06:00.</p>
 
       <table class="relatorio-desktop rh-tabela">
         <thead>
@@ -227,7 +224,7 @@
             <th>Jogador</th>
             <th class="col-num">Entrou</th>
             <th class="col-num">Saiu</th>
-            <th class="col-num">Resultado</th>
+            <th class="col-num">Resultado no jogo</th>
           </tr>
         </thead>
 
@@ -250,7 +247,7 @@
       <div class="topbar">
         <h2>Mesas de Cash Game</h2>
       </div>
-      <p style="color:var(--apagado);font-size:14px;margin-top:0;">Rake, caixinha, jackpot e valores movimentados em cada mesa. Toque no nome para abrir a mesa.</p>
+      <p style="color:var(--apagado);font-size:14px;margin-top:0;">Mesas abertas no período, com rake, caixinha, jackpot e valores de cada mesa. Toque no nome para abrir a mesa.</p>
 
       <div class="rel-tabela-rolavel">
         <table class="rel-tabela">
@@ -270,6 +267,10 @@
           <tfoot id="rodapeCashMesas"></tfoot>
         </table>
       </div>
+
+      <div class="ch-mais">
+        <button id="btnVerMaisMesas" class="ch-btn" onclick="verMaisMesas()" type="button" style="display:none;">Ver mais</button>
+      </div>
     </div>
   </section>
 
@@ -278,28 +279,28 @@
     <div class="card rel-em-breve">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 21h8M12 17v4M7 4h10v5a5 5 0 0 1-10 0z"/><path d="M17 5h3v2a3 3 0 0 1-3 3M7 5H4v2a3 3 0 0 0 3 3"/></svg>
       <h2>Relatório de Torneios</h2>
-      <p>Em breve: rake e valores movimentados em cada torneio.</p>
+      <p>Em breve: rake e valores movimentados em cada torneio. O total do período (entradas, rake e prêmios) já está no Resumo.</p>
     </div>
   </section>
 
 </div>
 
 
-<!-- Alerta / confirmação (usados pelo "Desfazer / Log") -->
+<!-- Alerta / confirmação (funções em js/comum.js; usadas também pelo "Desfazer / Log") -->
 <div id="modalAlerta" class="modal-overlay">
   <div class="modal-box" style="max-width:380px;">
     <h2>Aviso</h2>
-    <p id="alertaTexto" class="modal-resumo"></p>
-    <div class="modal-acoes"><button class="btn-dark" style="flex:1;" onclick="responderAlerta()">OK</button></div>
+    <p id="alertaMensagem" class="modal-resumo"></p>
+    <div class="modal-acoes"><button class="btn-dark" style="flex:1;" data-fechar-modal onclick="confirmarAlerta()">OK</button></div>
   </div>
 </div>
 
 <div id="modalConfirm" class="modal-overlay">
   <div class="modal-box" style="max-width:380px;">
     <h2>Confirmar</h2>
-    <p id="confirmTexto" class="modal-resumo"></p>
+    <p id="confirmMensagem" class="modal-resumo"></p>
     <div class="modal-acoes">
-      <button class="btn-gray" onclick="responderConfirm(false)">Cancelar</button>
+      <button class="btn-gray" data-fechar-modal onclick="responderConfirm(false)">Cancelar</button>
       <button class="btn-dark" onclick="responderConfirm(true)">Confirmar</button>
     </div>
   </div>
@@ -312,7 +313,7 @@
     <div id="detalheHistoricoConteudo"></div>
 
     <div class="modal-acoes" style="margin-top:16px;">
-      <button class="btn-gray" onclick="fecharModalDetalheHistorico()">
+      <button class="btn-gray" data-fechar-modal onclick="fecharModalDetalheHistorico()">
         Fechar
       </button>
     </div>
@@ -323,35 +324,37 @@
   const ABAS = ['resumo', 'historico', 'cash', 'torneios'];
 
   // Economia de tráfego: cada aba busca só o que mostra, quando é aberta.
-  // Antes a página baixava todas as movimentações (cerca de 1 MB) a cada
-  // abertura e a cada mudança. O banco (sql/017) devolve os totais e as
-  // sessões prontas.
+  // O banco devolve os totais prontos (sql/032: relatorio_caixa,
+  // cash_mesas_relatorio; sql/019 + 032: relatorio_sessoes).
   let jogadores = [];
   let jogadoresSujo = true;
   let adminLiberado = false;
-  let limiteRelatorio = 10;
-  let filtroRelatorioJogador = '';
-  let periodoResumo = 'hoje';
   let abaAtual = 'resumo';
-  let mesasCash = [];
-  let recolhimentosCash = [];
-  let movsMesasCash = [];
-  let cashAtivado = true;
+  let periodoResumo = 'hoje';         // hoje | ontem | 7 | 30 | tudo | dia:AAAA-MM-DD (Resumo e Cash)
   const abaSuja = { resumo: true, historico: true, cash: true };
 
-  // Soma em centavos para não acumular erro de arredondamento.
-  function somar(lista) {
-    return lista.reduce((total, item) => total + Math.round(Number(item.valor || 0) * 100), 0) / 100;
+  const MSG_SEM_032 = 'Esta parte do relatório precisa do <strong>sql/032_relatorio_caixa.sql</strong>. Rode o arquivo no Supabase (SQL Editor) e recarregue a página.';
+
+  // A função ou visão do sql/032 ainda não existe no banco.
+  function faltaSql032(error) {
+    return funcaoAusente(error) || error?.code === 'PGRST205' || error?.code === '42P01';
   }
 
-  function escapeHtml(valor) {
-    return String(valor ?? '').replace(/[&<>"']/g, (c) => ({
-      '&': '&amp;',
-      '<': '&lt;',
-      '>': '&gt;',
-      '"': '&quot;',
-      "'": '&#39;'
-    }[c]));
+  function htmlAvisoRelatorio(texto, acao) {
+    return `<div class="rel-aviso">
+      <p>${texto}</p>
+      ${acao ? `<button type="button" class="btn-dark" onclick="${acao}">Tentar de novo</button>` : ''}
+    </div>`;
+  }
+
+  function htmlErroCarga(error, acao) {
+    if (faltaSql032(error)) return htmlAvisoRelatorio(MSG_SEM_032, '');
+    return htmlAvisoRelatorio('<span class="negativo">Não foi possível carregar. Confira a internet e tente de novo.</span>', acao);
+  }
+
+  // Resultado com sinal (centavos): "+ R$ 10,00" verde / "- R$ 5,00" vermelho / "R$ 0,00".
+  function htmlResultado(centavos) {
+    return htmlValorSaldo(deCentavos(centavos));
   }
 
   // ---------------------------------------------------------------------------
@@ -372,6 +375,8 @@
       document.getElementById('painel-' + nome).classList.toggle('ativo', nome === aba);
     });
 
+    document.getElementById('barraPeriodo').classList.toggle('oculto', aba !== 'resumo' && aba !== 'cash');
+
     // Guarda a aba no endereço (#historico) para voltar nela ao recarregar.
     try {
       history.replaceState(null, '', aba === 'resumo' ? location.pathname : '#' + aba);
@@ -382,181 +387,262 @@
   }
 
   // ---------------------------------------------------------------------------
-  // Resumo
+  // Período (dia do clube: vira às 06:00, js/relatorio-calculo.js)
   // ---------------------------------------------------------------------------
 
-  function inicioDoPeriodo(periodo) {
+  function textoIntervalo({ inicio, fim }) {
+    if (!inicio) return 'Todo o período.';
+    const de = formatarDataHora(inicio);
+    return fim ? `De ${de} a ${formatarDataHora(fim)}.` : `De ${de} até agora.`;
+  }
 
-    if (periodo === 'tudo') return null;
+  function mostrarPeriodoResumo() {
 
-    const inicio = new Date();
-    inicio.setHours(0, 0, 0, 0);
+    document.querySelectorAll('#periodosResumo .aba').forEach(botao => {
+      botao.classList.toggle('ativa', botao.dataset.periodo === periodoResumo);
+    });
 
-    if (periodo !== 'hoje') inicio.setDate(inicio.getDate() - (Number(periodo) - 1));
+    const campoDia = document.getElementById('diaResumo');
+    campoDia.max = diaDoClube();
+    campoDia.value = periodoResumo.startsWith('dia:') ? periodoResumo.slice(4) : '';
 
-    return inicio;
+    document.getElementById('intervaloResumo').textContent =
+      textoIntervalo(intervaloPeriodoClube(periodoResumo)) + ' O dia do clube vira às 06:00.';
   }
 
   function trocarPeriodo(periodo) {
-
     periodoResumo = periodo;
-
-    document.querySelectorAll('#periodosResumo .aba').forEach(botao => {
-      botao.classList.toggle('ativa', botao.dataset.periodo === periodo);
-    });
-
-    abaSuja.resumo = true;
+    mostrarPeriodoResumo();
+    abaSuja.resumo = abaSuja.cash = true;
+    limiteMesas = 20;
     carregarAbaAtual();
   }
 
-  // Números do período, prontos do banco (função relatorio_resumo, sql/017).
-  async function buscarNumerosResumo(inicio) {
-
-    const { data, error } = await client.rpc('relatorio_resumo', { p_inicio: inicio ? inicio.toISOString() : null });
-
-    if (error) throw error;
-
-    return { ...data, cashAtivado: true };
+  function escolherDiaResumo(dia) {
+    trocarPeriodo(dia && diaClubeValido(dia) ? 'dia:' + dia : 'hoje');
   }
+
+  // ---------------------------------------------------------------------------
+  // Resumo
+  // ---------------------------------------------------------------------------
 
   async function carregarResumo() {
 
     const periodoPedido = periodoResumo;
-    const n = await buscarNumerosResumo(inicioDoPeriodo(periodoPedido));
+    const { inicio, fim } = intervaloPeriodoClube(periodoPedido);
+    const conteudo = document.getElementById('conteudoResumo');
+
+    const { data, error } = await client.rpc('relatorio_caixa', {
+      p_inicio: inicio ? inicio.toISOString() : null,
+      p_fim: fim ? fim.toISOString() : null
+    });
 
     // Trocou de período durante a busca: a carga seguinte mostra o certo.
     if (periodoPedido !== periodoResumo) return;
 
-    renderizarResumo(n);
+    if (error) {
+      // Nunca deixa na tela os números de outro período.
+      conteudo.innerHTML = `<div class="card">${htmlErroCarga(error, 'recarregarAba(\'resumo\')')}</div>`;
+      throw error;
+    }
+
+    conteudo.innerHTML = htmlResumo(data);
   }
 
-  function renderizarResumo(n) {
+  function htmlResumo(n) {
 
     const qtd = (q, singular, plural) => {
       const v = Number(q || 0);
       return `${v} ${v === 1 ? singular : plural}`;
     };
+    const kpi = (rotulo, valor, detalhe = '', classeValor = '') => `
+      <div class="rel-kpi">
+        <div class="rel-kpi-rotulo">${rotulo}</div>
+        <div class="rel-kpi-valor ${classeValor}">${valor}</div>
+        ${detalhe ? `<div class="rel-kpi-detalhe">${detalhe}</div>` : ''}
+      </div>`;
+    const linha = (rotulo, valor, detalhe = '', classe = '') => `
+      <div class="rel-caixa-linha ${classe}">
+        <span>${rotulo}${detalhe ? `<small>${detalhe}</small>` : ''}</span>
+        <strong>${valor}</strong>
+      </div>`;
 
-    document.getElementById('kpiCashEntradas').textContent = formatarMoeda(n.cash_entradas);
-    document.getElementById('kpiCashEntradasQtd').textContent = qtd(n.cash_entradas_qtd, 'entrada', 'entradas');
-    document.getElementById('kpiCashSaidas').textContent = formatarMoeda(n.cash_saidas);
-    document.getElementById('kpiCashSaidasQtd').textContent = qtd(n.cash_saidas_qtd, 'saída', 'saídas');
-    document.getElementById('kpiTorneioEntradas').textContent = formatarMoeda(n.torneio_entradas);
-    document.getElementById('kpiTorneioEntradasQtd').textContent = qtd(n.torneio_entradas_qtd, 'registro/rebuy/add-on', 'registros/rebuys/add-ons');
-    document.getElementById('kpiPagamentos').textContent = formatarMoeda(n.pagamentos);
-    document.getElementById('kpiPagamentosQtd').textContent = qtd(n.pagamentos_qtd, 'pagamento', 'pagamentos');
-    document.getElementById('kpiRecolhido').textContent = n.cashAtivado ? formatarMoeda(n.recolhido) : '-';
-    document.getElementById('kpiRecolhidoDetalhe').textContent = n.cashAtivado
-      ? `Rake ${formatarMoeda(n.rake)} · Caixinha ${formatarMoeda(n.caixinha)}${Number(n.jackpot) > 0 ? ` · Jackpot ${formatarMoeda(n.jackpot)}` : ''}`
-      : 'Rode o sql/008 no Supabase';
+    const saldoC = paraCentavos(n.caixa_saldo);
 
-    document.getElementById('kpiSessoes').textContent = Number(n.sessoes || 0);
-    document.getElementById('kpiJogadores').textContent = Number(n.jogadores || 0);
+    return `
+      <div class="card rel-caixa">
+        <h2>Conferência do caixa</h2>
+        ${linha('Compras pagas na hora', formatarMoeda(n.compras_pagas), qtd(n.compras_pagas_qtd, 'compra', 'compras'))}
+        ${linha('Pagamentos recebidos dos jogadores', formatarMoeda(n.recebido), qtd(n.recebido_qtd, 'pagamento', 'pagamentos'))}
+        ${linha('Entrou no caixa', formatarMoeda(n.caixa_entrou), '', 'total')}
+        ${linha('Pago aos jogadores', formatarMoeda(n.pago_jogadores), qtd(n.pago_jogadores_qtd, 'pagamento', 'pagamentos'))}
+        ${linha('Saiu do caixa', formatarMoeda(n.caixa_saiu), '', 'total')}
+        ${linha('Saldo do caixa no período', htmlResultado(saldoC), '', 'saldo')}
+        <p class="rel-nota">Rake, caixinha e jackpot não entram nesta conta: esse dinheiro já entrou nas compras. Compras fiadas e cobranças não são dinheiro e aparecem abaixo.</p>
+      </div>
+
+      <h2 class="rel-secao">Contas dos jogadores</h2>
+      <div class="rel-kpis">
+        ${kpi('Fiado no período', formatarMoeda(n.fiado), qtd(n.fiado_qtd, 'compra não paga', 'compras não pagas'))}
+        ${kpi('Cobranças lançadas', formatarMoeda(n.cobrancas), qtd(n.cobrancas_qtd, 'cobrança', 'cobranças'))}
+        ${kpi('A receber agora', formatarMoeda(n.a_receber), qtd(n.a_receber_jogadores, 'jogador deve', 'jogadores devem'), paraCentavos(n.a_receber) > 0 ? 'negativo' : '')}
+        ${kpi('A pagar agora', formatarMoeda(n.a_pagar), qtd(n.a_pagar_jogadores, 'jogador a receber', 'jogadores a receber'), paraCentavos(n.a_pagar) > 0 ? 'positivo' : '')}
+      </div>
+
+      <h2 class="rel-secao">Movimento</h2>
+      <div class="rel-kpis">
+        ${kpi('Entradas no Cash', formatarMoeda(n.cash_entradas), qtd(n.cash_entradas_qtd, 'entrada', 'entradas'))}
+        ${kpi('Saídas no Cash', formatarMoeda(n.cash_saidas), qtd(n.cash_saidas_qtd, 'saída', 'saídas'))}
+        ${kpi('Financeiro do Cash', formatarMoeda(n.recolhido),
+          `Rake ${formatarMoeda(n.rake)} · Caixinha ${formatarMoeda(n.caixinha)}${paraCentavos(n.jackpot) > 0 ? ` · Jackpot ${formatarMoeda(n.jackpot)}` : ''}`)}
+        ${kpi('Entradas em Torneios', formatarMoeda(n.torneio_entradas),
+          `${qtd(n.torneio_entradas_qtd, 'registro/rebuy/add-on', 'registros/rebuys/add-ons')} · Rake ${formatarMoeda(n.torneio_rake)}`)}
+        ${kpi('Prêmios de torneio', formatarMoeda(n.torneio_premios), qtd(n.torneio_premios_qtd, 'prêmio', 'prêmios'))}
+        ${kpi('Sessões finalizadas', Number(n.sessoes || 0))}
+        ${kpi('Jogadores', Number(n.jogadores || 0), 'com movimentação no período')}
+      </div>
+    `;
   }
 
   // ---------------------------------------------------------------------------
-  // Cash Game: rake e valores por mesa
+  // Cash Game: rake e valores por mesa (visão cash_mesas_relatorio, sql/032)
   // ---------------------------------------------------------------------------
+
+  let mesasCash = [];
+  let limiteMesas = 20;
+
+  async function carregarCash() {
+
+    const periodoPedido = periodoResumo;
+    const { inicio, fim } = intervaloPeriodoClube(periodoPedido);
+
+    let mesas;
+    try {
+      mesas = await buscarTodas(() => {
+        let consulta = client
+          .from('cash_mesas_relatorio')
+          .select('id,nome,status,iniciado_em,compras,devolucoes,rake,caixinha,jackpot,fichas');
+        if (inicio) consulta = consulta.gte('iniciado_em', inicio.toISOString());
+        if (fim) consulta = consulta.lt('iniciado_em', fim.toISOString());
+        return consulta.order('iniciado_em', { ascending: false }).order('id', { ascending: true });
+      });
+    } catch (error) {
+      if (periodoPedido !== periodoResumo) return;
+      document.getElementById('rodapeCashMesas').innerHTML = '';
+      document.getElementById('btnVerMaisMesas').style.display = 'none';
+      document.getElementById('tabelaCashMesas').innerHTML =
+        `<tr><td colspan="8" style="white-space:normal;">${htmlErroCarga(error, 'recarregarAba(\'cash\')')}</td></tr>`;
+      throw error;
+    }
+
+    if (periodoPedido !== periodoResumo) return;
+
+    mesasCash = mesas;
+    renderizarCashMesas();
+  }
+
+  function verMaisMesas() {
+    limiteMesas += 20;
+    renderizarCashMesas();
+  }
 
   function renderizarCashMesas() {
 
     const tabela = document.getElementById('tabelaCashMesas');
     const rodape = document.getElementById('rodapeCashMesas');
-    const centavos = paraCentavos;
+    const verMais = document.getElementById('btnVerMaisMesas');
 
     rodape.innerHTML = '';
-
-    if (!cashAtivado) {
-      tabela.innerHTML = '<tr><td colspan="8" style="color:var(--apagado);white-space:normal;">As mesas de Cash Game ainda não foram ativadas. Rode o arquivo <strong>sql/008_cash_mesas.sql</strong> no Supabase.</td></tr>';
-      return;
-    }
+    verMais.style.display = mesasCash.length > limiteMesas ? '' : 'none';
 
     if (mesasCash.length === 0) {
-      tabela.innerHTML = '<tr><td colspan="8" style="color:var(--apagado);">Nenhuma mesa de Cash Game ainda.</td></tr>';
+      tabela.innerHTML = '<tr><td colspan="8" style="color:var(--apagado);">Nenhuma mesa de Cash Game neste período.</td></tr>';
       return;
     }
 
-    const total = { compras: 0, devolucoes: 0, rake: 0, caixinha: 0, jackpot: 0, fichas: 0 };
+    // Total de todas as mesas do período (não só das que aparecem na página).
+    const campos = ['compras', 'devolucoes', 'rake', 'caixinha', 'jackpot', 'fichas'];
+    const total = Object.fromEntries(campos.map(c => [c, 0]));
+    mesasCash.forEach(mesa => campos.forEach(c => { total[c] += paraCentavos(mesa[c]); }));
 
-    tabela.innerHTML = mesasCash.map(mesa => {
+    const moeda = c => formatarMoeda(deCentavos(c));
 
-      const movsMesa = movsMesasCash.filter(m => m.mesa_id === mesa.id);
-      const rec = recolhimentosCash.filter(r => r.mesa_id === mesa.id);
-      const v = {
-        compras: somar(movsMesa.filter(m => m.tipo === 'Entrada')),
-        devolucoes: somar(movsMesa.filter(m => m.tipo === 'Saída')),
-        rake: somar(rec.filter(r => r.tipo === 'rake')),
-        caixinha: somar(rec.filter(r => r.tipo === 'caixinha')),
-        jackpot: somar(rec.filter(r => r.tipo === 'jackpot'))
-      };
-      v.fichas = (centavos(v.compras) - centavos(v.devolucoes) - centavos(v.rake) - centavos(v.caixinha) - centavos(v.jackpot)) / 100;
-      Object.keys(total).forEach(k => { total[k] = (centavos(total[k]) + centavos(v[k])) / 100; });
+    tabela.innerHTML = mesasCash.slice(0, limiteMesas).map(mesa => {
 
       const encerrada = mesa.status === 'encerrado';
+      const fichas = paraCentavos(mesa.fichas);
+      // Mesa encerrada com fichas: diferença (o banco hoje não deixa encerrar assim).
+      const diferenca = encerrada && fichas !== 0;
 
       return `
         <tr>
           <td><a href="cash-mesa.html?id=${encodeURIComponent(mesa.id)}">${escapeHtml(mesa.nome)}</a><small>${formatarDataHora(mesa.iniciado_em)}</small></td>
           <td>${encerrada ? 'Encerrada' : '<span class="positivo">Ativa</span>'}</td>
-          <td class="num">${formatarMoeda(v.compras)}</td>
-          <td class="num">${formatarMoeda(v.devolucoes)}</td>
-          <td class="num"><strong>${formatarMoeda(v.rake)}</strong></td>
-          <td class="num">${formatarMoeda(v.caixinha)}</td>
-          <td class="num">${formatarMoeda(v.jackpot)}</td>
-          <td class="num">${formatarMoeda(v.fichas)}</td>
+          <td class="num">${formatarMoeda(mesa.compras)}</td>
+          <td class="num">${formatarMoeda(mesa.devolucoes)}</td>
+          <td class="num"><strong>${formatarMoeda(mesa.rake)}</strong></td>
+          <td class="num">${formatarMoeda(mesa.caixinha)}</td>
+          <td class="num">${formatarMoeda(mesa.jackpot)}</td>
+          <td class="num${diferenca ? ' negativo' : ''}"${diferenca ? ' title="Diferença: a mesa foi encerrada com fichas sobrando ou faltando"' : ''}>${diferenca ? '<strong>' : ''}${moeda(fichas)}${diferenca ? '</strong>' : ''}</td>
         </tr>
       `;
     }).join('');
 
     rodape.innerHTML = `
       <tr>
-        <td colspan="2">Total</td>
-        <td class="num">${formatarMoeda(total.compras)}</td>
-        <td class="num">${formatarMoeda(total.devolucoes)}</td>
-        <td class="num">${formatarMoeda(total.rake)}</td>
-        <td class="num">${formatarMoeda(total.caixinha)}</td>
-        <td class="num">${formatarMoeda(total.jackpot)}</td>
-        <td class="num">${formatarMoeda(total.fichas)}</td>
+        <td colspan="2">Total (${mesasCash.length} ${mesasCash.length === 1 ? 'mesa' : 'mesas'})</td>
+        <td class="num">${moeda(total.compras)}</td>
+        <td class="num">${moeda(total.devolucoes)}</td>
+        <td class="num">${moeda(total.rake)}</td>
+        <td class="num">${moeda(total.caixinha)}</td>
+        <td class="num">${moeda(total.jackpot)}</td>
+        <td class="num">${moeda(total.fichas)}</td>
       </tr>
     `;
   }
 
   // ---------------------------------------------------------------------------
-  // Histórico de Movimentações (sessões de cash finalizadas)
+  // Histórico de Movimentações (sessões finalizadas)
   // ---------------------------------------------------------------------------
 
   // Itens da sessão: buscados só quando o detalhe é aberto.
-  async function abrirModalDetalheSessao(jogador, sessaoFinalizadaEm) {
+  async function abrirModalDetalheSessao(jogadorId, nome, sessaoFinalizadaEm) {
 
     const { data, error } = await client
       .from('movimentacoes')
       .select('id,tipo,modalidade,valor,pago,data')
-      .eq('jogador', jogador)
+      .eq('jogador_id', jogadorId)
       .eq('sessao_finalizada_em', sessaoFinalizadaEm)
+      .order('data', { ascending: true })
       .order('id', { ascending: true });
 
     if (error) {
       console.error(error);
-      await mostrarAlertaRelatorio('Não foi possível abrir a sessão. Tente de novo.');
+      await mostrarAlerta('Não foi possível abrir a sessão. Tente de novo.');
       return;
     }
 
-    const movsGrupo = (data || []).sort((a, b) => new Date(a.data) - new Date(b.data));
+    const movs = data || [];
 
-    if (movsGrupo.length === 0) return;
+    if (movs.length === 0) {
+      await mostrarAlerta('Esta sessão não tem mais itens (foi reaberta ou desfeita em outro aparelho).');
+      return;
+    }
 
-    const { entrada, saida, resultado } = calcularResultadoMovimentacoes(movsGrupo);
+    const r = resumoItensSessao(movs);
+    const moeda = c => formatarMoeda(deCentavos(c));
+    const linha = (rotulo, valor) => `<div class="rd-linha"><span>${rotulo}</span><strong>${valor}</strong></div>`;
 
-    document.getElementById('detalheHistoricoTitulo').textContent = jogador;
+    document.getElementById('detalheHistoricoTitulo').textContent = nome;
 
-    const listaHtml = movsGrupo.map(m => `
+    const listaHtml = movs.map(m => `
       <div class="linha-desfazer">
         <div class="linha-desfazer-info">
-          <strong>${escapeHtml(m.tipo)} · ${escapeHtml(m.modalidade || '-')}</strong>
+          <strong>${escapeHtml(m.tipo)} · ${escapeHtml(m.modalidade || '-')}${TIPOS_ENTRADA.includes(m.tipo) && m.pago ? ' · pago na hora' : ''}</strong>
           <span style="color:var(--apagado-2);">${formatarDataHora(m.data)}</span>
         </div>
         <div class="linha-desfazer-valor">
-          <strong>${formatarMoeda(Number(m.valor))}</strong>
+          <strong>${formatarMoeda(m.valor)}</strong>
         </div>
       </div>
     `).join('');
@@ -565,13 +651,17 @@
       <p style="color:var(--apagado);margin-bottom:4px;">Sessão finalizada em</p>
       <p style="margin-top:0;">${formatarDataHora(sessaoFinalizadaEm)}</p>
 
-      <p style="color:var(--apagado);margin-bottom:4px;">Resultado</p>
-      <p style="margin-top:0;font-size:22px;" class="${resultado >= 0 ? 'positivo' : 'negativo'}">
-        ${resultado >= 0 ? '+' : '-'} ${formatarMoeda(Math.abs(resultado))}
-      </p>
+      <p style="color:var(--apagado);margin-bottom:4px;">Resultado no jogo</p>
+      <p style="margin-top:0;font-size:22px;">${htmlResultado(r.jogo)}</p>
 
-      <p style="color:var(--apagado);margin-bottom:8px;">Entrou ${formatarMoeda(entrada)} · Saiu ${formatarMoeda(saida)}</p>
-      <div style="max-height:260px;overflow-y:auto;">${listaHtml}</div>
+      ${linha('Entrou', moeda(r.entrada) + (r.pagoNaHora ? ` <small style="color:var(--apagado);font-weight:400;">(${moeda(r.pagoNaHora)} pago na hora)</small>` : ''))}
+      ${linha('Saiu', moeda(r.saida))}
+      ${r.recebido ? linha('Recebido do jogador', moeda(r.recebido)) : ''}
+      ${r.pagoJogador ? linha('Pago ao jogador', moeda(r.pagoJogador)) : ''}
+      ${r.cobranca ? linha('Cobranças lançadas', moeda(r.cobranca)) : ''}
+      ${linha('Ficou no saldo do jogador', htmlResultado(r.ficouNoSaldo))}
+
+      <div style="max-height:260px;overflow-y:auto;margin-top:10px;">${listaHtml}</div>
     `;
 
     document.getElementById('modalDetalheHistorico').classList.add('aberto');
@@ -581,63 +671,30 @@
     document.getElementById('modalDetalheHistorico').classList.remove('aberto');
   }
 
-  // Alerta / confirmação do "Desfazer / Log" (comum.js usa mostrarAlerta e
-  // mostrarConfirm; sem eles os botões Desfazer/Reabrir/Restaurar não agiam).
-  let resolverAlerta = null;
-  let resolverConfirm = null;
-
-  function mostrarAlerta(texto) {
-    document.getElementById('alertaTexto').textContent = texto;
-    document.getElementById('modalAlerta').classList.add('aberto');
-    return new Promise(r => { resolverAlerta = r; });
-  }
-
-  function responderAlerta() {
-    document.getElementById('modalAlerta').classList.remove('aberto');
-    if (resolverAlerta) resolverAlerta();
-    resolverAlerta = null;
-  }
-
-  function mostrarConfirm(texto) {
-    document.getElementById('confirmTexto').textContent = texto;
-    document.getElementById('modalConfirm').classList.add('aberto');
-    return new Promise(r => { resolverConfirm = r; });
-  }
-
-  function responderConfirm(valor) {
-    document.getElementById('modalConfirm').classList.remove('aberto');
-    if (resolverConfirm) resolverConfirm(valor);
-    resolverConfirm = null;
-  }
-
-  function mostrarAlertaRelatorio(texto) {
-    if (typeof mostrarAlerta === 'function') return mostrarAlerta(texto);
-    alert(texto);
-  }
-
-  // Sessões da página atual (limiteRelatorio) + se há mais.
+  // Sessões já mostradas + se há mais.
+  const TAMANHO_PAGINA_HISTORICO = 10;
   let itensHistorico = [];
   let historicoTemMais = false;
+  let filtrosCarregados = null;       // filtros da lista atual ("Ver mais" só busca a página seguinte)
+  let pedirMaisHistorico = false;
 
   // Filtros do Histórico.
-  let periodoHistorico = 'tudo';      // hoje | 7 | 30 | tudo
+  let filtroRelatorioJogador = '';
+  let periodoHistorico = 'tudo';      // hoje | ontem | 7 | 30 | tudo
   let modalidadeHistorico = '';       // '' | cash | torneio
-  let visaoTemModalidade = null;      // sql/019 (tem_cash/tem_torneio): null = ainda não sabe
 
-  // Saldo em aberto AGORA dos jogadores da página: nome -> resultado
-  // (mesma conta do Em Aberto: negativo = jogador deve; positivo = clube paga).
-  let saldoAbertoHistorico = new Map();
+  // Saldo AGORA dos jogadores da página (código → centavos), igual ao
+  // Fechamento (saldo_geral): negativo = jogador deve; positivo = clube paga.
+  let saldoHistorico = new Map();
 
   function trocarPeriodoHistorico(periodo) {
     periodoHistorico = periodo;
-    limiteRelatorio = 10;
     marcarChipsHistorico();
     recarregarHistorico();
   }
 
   function trocarModalidadeHistorico(modalidade) {
     modalidadeHistorico = modalidade;
-    limiteRelatorio = 10;
     marcarChipsHistorico();
     recarregarHistorico();
   }
@@ -653,11 +710,6 @@
       b.classList.toggle('ativa', ativo);
       b.setAttribute('aria-pressed', ativo ? 'true' : 'false');
     });
-    document.getElementById('modalidadeHistorico').classList.toggle('oculto', visaoTemModalidade !== true);
-  }
-
-  function erroColunaModalidade(error) {
-    return error && (error.code === '42703' || /tem_cash|tem_torneio/.test(error.message || ''));
   }
 
   function mostrarCarregandoHistorico() {
@@ -667,131 +719,153 @@
       '<tr class="rh-esqueleto">' + '<td><span></span></td>'.repeat(5) + '</tr>').join('');
   }
 
-  async function carregarHistorico() {
-
-    if (itensHistorico.length === 0) mostrarCarregandoHistorico();
-
-    if (jogadoresSujo || jogadores.length === 0) {
-      const { data: jogadoresDB, error: erroJogadores } = await client.from('jogadores').select('id,nome');
-      if (erroJogadores) console.error(erroJogadores);
-      jogadores = (jogadoresDB || []).sort((a, b) => a.nome.localeCompare(b.nome));
-      jogadoresSujo = false;
-    }
-
-    const termo = normalizarBusca(filtroRelatorioJogador);
-    const inicio = inicioPeriodoLog(periodoHistorico);
-
-    const montarConsulta = comModalidade => {
-      let consulta = client
-        .from('relatorio_sessoes')
-        .select('jogador,sessao_finalizada_em,entrada,saida,resultado' + (comModalidade ? ',tem_cash,tem_torneio' : ''));
-      if (inicio) consulta = consulta.gte('sessao_finalizada_em', inicio.toISOString());
-      if (comModalidade && modalidadeHistorico === 'cash') consulta = consulta.eq('tem_cash', true);
-      if (comModalidade && modalidadeHistorico === 'torneio') consulta = consulta.eq('tem_torneio', true);
-      return consulta;
-    };
-
-    let ids = null;
-    if (termo) {
-      ids = jogadores.filter(j => normalizarBusca(j.nome).includes(termo)).map(j => j.id);
-      if (ids.length === 0) {
-        itensHistorico = [];
-        historicoTemMais = false;
-        saldoAbertoHistorico = new Map();
-        renderizarHistorico();
-        return;
-      }
-    }
-
-    const executar = async comModalidade => {
-      let consulta = montarConsulta(comModalidade);
-      if (ids) consulta = consulta.in('jogador_id', ids);
-      // Uma linha a mais só para saber se existe "Ver mais".
-      return consulta.order('ultimo_id', { ascending: false }).range(0, limiteRelatorio);
-    };
-
-    let { data, error } = await executar(visaoTemModalidade !== false);
-
-    // Sem o sql/019 a visão ainda não tem tem_cash/tem_torneio: esconde o
-    // filtro Cash/Torneio e repete sem essas colunas.
-    if (error && visaoTemModalidade !== false && erroColunaModalidade(error)) {
-      visaoTemModalidade = false;
-      modalidadeHistorico = '';
-      ({ data, error } = await executar(false));
-    } else if (!error && visaoTemModalidade === null) {
-      visaoTemModalidade = true;
-    }
-
-    if (error) throw error;
-
-    historicoTemMais = (data || []).length > limiteRelatorio;
-    itensHistorico = (data || []).slice(0, limiteRelatorio).map(s => ({
-      jogador: s.jogador,
-      sessaoFinalizadaEm: s.sessao_finalizada_em,
-      entrada: Number(s.entrada),
-      saida: Number(s.saida),
-      resultado: Number(s.resultado)
-    }));
-    await carregarSaldoAbertoHistorico();
-    marcarChipsHistorico();
-    renderizarHistorico();
+  function mostrarErroHistorico(error) {
+    const html = htmlErroCarga(error, 'recarregarAba(\'historico\')');
+    document.getElementById('btnVerMais').style.display = 'none';
+    document.getElementById('relatorio').innerHTML = html;
+    document.getElementById('relatorioTabela').innerHTML = `<tr><td colspan="5" style="white-space:normal;">${html}</td></tr>`;
   }
 
-  // Uma consulta pequena: só as movimentações EM ABERTO dos jogadores que
-  // aparecem na página (4 colunas). Se falhar, o selo simplesmente não aparece.
-  async function carregarSaldoAbertoHistorico() {
+  async function carregarJogadores() {
+    if (!jogadoresSujo && jogadores.length > 0) return;
+    const lista = await buscarTodas(() => client.from('jogadores').select('id,nome').order('id', { ascending: true }));
+    jogadores = lista.sort((a, b) => a.nome.localeCompare(b.nome));
+    jogadoresSujo = false;
+  }
 
-    saldoAbertoHistorico = new Map();
+  // tudo = true: busca a lista de novo do começo (aviso do Realtime, aba aberta).
+  // Senão, com os mesmos filtros e "Ver mais", busca só a página seguinte.
+  async function carregarHistorico(tudo = false) {
 
-    const nomes = Array.from(new Set(itensHistorico.map(i => i.jogador)));
+    const filtros = JSON.stringify([normalizarBusca(filtroRelatorioJogador), periodoHistorico, modalidadeHistorico]);
+    const continuar = !tudo && pedirMaisHistorico && filtros === filtrosCarregados && itensHistorico.length > 0;
+    pedirMaisHistorico = false;
 
-    if (nomes.length === 0) return;
+    if (!continuar && filtros !== filtrosCarregados) mostrarCarregandoHistorico();
+
+    try {
+      await carregarJogadores();
+
+      const termo = normalizarBusca(filtroRelatorioJogador);
+      const { inicio, fim } = intervaloPeriodoClube(periodoHistorico);
+
+      let ids = null;
+      if (termo) {
+        ids = jogadores.filter(j => normalizarBusca(j.nome).includes(termo)).map(j => j.id);
+        if (ids.length === 0) {
+          itensHistorico = [];
+          historicoTemMais = false;
+          saldoHistorico = new Map();
+          filtrosCarregados = filtros;
+          renderizarHistorico();
+          return;
+        }
+      }
+
+      const desde = continuar ? itensHistorico.length : 0;
+      // Recarga com os mesmos filtros mantém quantas sessões já apareciam.
+      const mesmaLista = filtros === filtrosCarregados;
+      const ate = continuar
+        ? desde + TAMANHO_PAGINA_HISTORICO
+        : Math.max(mesmaLista ? itensHistorico.length : 0, TAMANHO_PAGINA_HISTORICO);
+
+      let consulta = client
+        .from('relatorio_sessoes')
+        .select('jogador,jogador_id,sessao_finalizada_em,entrada,saida,resultado');
+      if (inicio) consulta = consulta.gte('sessao_finalizada_em', inicio.toISOString());
+      if (fim) consulta = consulta.lt('sessao_finalizada_em', fim.toISOString());
+      if (modalidadeHistorico === 'cash') consulta = consulta.eq('tem_cash', true);
+      if (modalidadeHistorico === 'torneio') consulta = consulta.eq('tem_torneio', true);
+      if (ids) consulta = consulta.in('jogador_id', ids);
+
+      // Uma linha a mais só para saber se existe "Ver mais".
+      const { data, error } = await consulta.order('ultimo_id', { ascending: false }).range(desde, ate);
+
+      if (error) throw error;
+
+      const linhas = data || [];
+      const tamanho = ate - desde;
+      const novos = linhas.slice(0, tamanho).map(s => ({
+        jogador: s.jogador,
+        jogadorId: s.jogador_id,
+        sessaoFinalizadaEm: s.sessao_finalizada_em,
+        ...resumoLinhaSessao(s)
+      }));
+
+      if (continuar) {
+        // Sessão nova no topo durante o "Ver mais" empurra a lista: não repete.
+        const vistas = new Set(itensHistorico.map(i => i.jogadorId + '|' + i.sessaoFinalizadaEm));
+        itensHistorico = itensHistorico.concat(novos.filter(i => !vistas.has(i.jogadorId + '|' + i.sessaoFinalizadaEm)));
+      } else {
+        itensHistorico = novos;
+      }
+      historicoTemMais = linhas.length > tamanho;
+      filtrosCarregados = filtros;
+
+      await carregarSaldoHistorico();
+      renderizarHistorico();
+    } catch (error) {
+      filtrosCarregados = null;
+      itensHistorico = [];
+      mostrarErroHistorico(error);
+      throw error;
+    }
+  }
+
+  // Uma consulta pequena: o saldo pronto (jogadores_resumo, sql/016) de quem
+  // aparece na página. Se falhar, o selo simplesmente não aparece.
+  async function carregarSaldoHistorico() {
+
+    saldoHistorico = new Map();
+
+    const ids = Array.from(new Set(itensHistorico.map(i => i.jogadorId)));
+
+    if (ids.length === 0) return;
 
     const { data, error } = await client
-      .from('movimentacoes')
-      .select('jogador,tipo,valor,pago')
-      .is('sessao_finalizada_em', null)
-      .in('jogador', nomes);
+      .from('jogadores_resumo')
+      .select('jogador_id,saldo_geral')
+      .in('jogador_id', ids);
 
     if (error) {
       console.error(error);
       return;
     }
 
-    const porJogador = new Map();
-    (data || []).forEach(m => {
-      if (!porJogador.has(m.jogador)) porJogador.set(m.jogador, []);
-      porJogador.get(m.jogador).push(m);
-    });
-
-    porJogador.forEach((movs, nome) => {
-      const { resultado } = calcularResultadoMovimentacoes(movs);
-      if (Math.abs(resultado) >= 0.005) saldoAbertoHistorico.set(nome, resultado);
+    (data || []).forEach(r => {
+      const c = paraCentavos(r.saldo_geral);
+      if (c !== 0) saldoHistorico.set(String(r.jogador_id), c);
     });
   }
 
   function recarregarHistorico() {
-    return executarSerial('relatorio-historico', carregarHistorico);
+    return executarSerial('relatorio-historico', () => carregarHistorico(false));
   }
 
   function tratarCliqueHistorico(e) {
 
     const el = e.target.closest('.jogador-clicavel');
 
-    if (el && el.dataset.jogador && el.dataset.sessao) {
-      abrirModalDetalheSessao(el.dataset.jogador, el.dataset.sessao);
+    if (el && el.dataset.jogadorId && el.dataset.sessao) {
+      abrirModalDetalheSessao(el.dataset.jogadorId, el.dataset.nome, el.dataset.sessao);
     }
   }
 
   document.getElementById('relatorio').addEventListener('click', tratarCliqueHistorico);
   document.getElementById('relatorioTabela').addEventListener('click', tratarCliqueHistorico);
 
-  // Selo "Em aberto" com link para o Em Aberto já filtrado no jogador.
-  function htmlSeloSaldoAberto(nome) {
-    const saldo = saldoAbertoHistorico.get(nome);
+  // Selo com o saldo do jogador e link para o Em Aberto já filtrado nele.
+  function htmlSeloSaldo(item) {
+    const saldo = saldoHistorico.get(String(item.jogadorId));
     if (saldo === undefined) return '';
     const deve = saldo < 0;
-    return `<a class="rh-selo ${deve ? 'deve' : 'recebe'}" href="em-aberto.html?busca=${encodeURIComponent(nome)}" title="Ver no Em Aberto">Em aberto: ${deve ? 'deve' : 'a receber'} ${formatarMoeda(Math.abs(saldo))}</a>`;
+    return `<a class="rh-selo ${deve ? 'deve' : 'recebe'}" href="em-aberto.html?busca=${encodeURIComponent(item.jogador)}" title="Saldo de agora (o mesmo que o Fechamento cobra)">Saldo: ${deve ? 'deve' : 'a receber'} ${formatarMoeda(deCentavos(Math.abs(saldo)))}</a>`;
+  }
+
+  // Resultado no jogo; sessão só de acerto mostra o acerto (sem cor).
+  function htmlResultadoSessao(item) {
+    if (item.soAcerto) return `<span class="rh-acerto">Acerto ${textoSaldo(deCentavos(item.acerto))}</span>`;
+    return htmlResultado(item.jogo);
   }
 
   function renderizarHistorico() {
@@ -809,37 +883,28 @@
       return;
     }
 
-    const valorResultado = item => {
-      const classe = item.resultado >= 0 ? 'positivo' : 'negativo';
-      return { classe, texto: `${item.resultado >= 0 ? '+' : '-'} ${formatarMoeda(Math.abs(item.resultado))}` };
-    };
+    const atributos = item => `data-jogador-id="${escapeHtml(item.jogadorId)}" data-nome="${escapeHtml(item.jogador)}" data-sessao="${escapeHtml(item.sessaoFinalizadaEm)}"`;
+    const moeda = c => formatarMoeda(deCentavos(c));
 
     relatorio.innerHTML = `<div class="ch-lista">${itensHistorico.map(item => {
-      const atributos = `data-jogador="${escapeHtml(item.jogador)}" data-sessao="${escapeHtml(item.sessaoFinalizadaEm)}"`;
-      const { classe, texto } = valorResultado(item);
-      const selo = htmlSeloSaldoAberto(item.jogador);
+      const selo = htmlSeloSaldo(item);
       return htmlItemCentral({
-        titulo: `<span class="jogador-clicavel" role="button" tabindex="0" ${atributos}>${escapeHtml(item.jogador)}</span>`,
-        detalhe: `Entrou ${formatarMoeda(item.entrada)} · Saiu ${formatarMoeda(item.saida)}${selo ? `<br>${selo}` : ''}`,
+        titulo: `<span class="jogador-clicavel" role="button" tabindex="0" ${atributos(item)}>${escapeHtml(item.jogador)}</span>`,
+        detalhe: `Entrou ${moeda(item.entrada)} · Saiu ${moeda(item.saida)}${selo ? `<br>${selo}` : ''}`,
         data: formatarDataHora(item.sessaoFinalizadaEm),
-        valor: texto,
-        classeValor: classe
+        valor: htmlResultadoSessao(item)
       });
     }).join('')}</div>`;
 
-    relatorioTabela.innerHTML = itensHistorico.map(item => {
-      const atributos = `data-jogador="${escapeHtml(item.jogador)}" data-sessao="${escapeHtml(item.sessaoFinalizadaEm)}"`;
-      const { classe, texto } = valorResultado(item);
-      return `
+    relatorioTabela.innerHTML = itensHistorico.map(item => `
         <tr>
           <td class="rh-data">${formatarDataHora(item.sessaoFinalizadaEm)}</td>
-          <td><span class="jogador-clicavel" role="button" tabindex="0" ${atributos}>${escapeHtml(item.jogador)}</span>${htmlSeloSaldoAberto(item.jogador)}</td>
-          <td class="col-num">${formatarMoeda(item.entrada)}</td>
-          <td class="col-num">${formatarMoeda(item.saida)}</td>
-          <td class="col-num ${classe}">${texto}</td>
+          <td><span class="jogador-clicavel" role="button" tabindex="0" ${atributos(item)}>${escapeHtml(item.jogador)}</span>${htmlSeloSaldo(item)}</td>
+          <td class="col-num">${moeda(item.entrada)}</td>
+          <td class="col-num">${moeda(item.saida)}</td>
+          <td class="col-num">${htmlResultadoSessao(item)}</td>
         </tr>
-      `;
-    }).join('');
+      `).join('');
   }
 
   // Enter/espaço no nome abre a sessão (acessível pelo teclado).
@@ -851,7 +916,7 @@
   }));
 
   function verMaisRelatorio() {
-    limiteRelatorio += 10;
+    pedirMaisHistorico = true;
     recarregarHistorico();
   }
 
@@ -887,7 +952,6 @@
     const pesquisa = document.getElementById('pesquisaJogadorRelatorio').value;
 
     filtroRelatorioJogador = pesquisa.trim();
-    limiteRelatorio = 10;
 
     const sugestoes = document.getElementById('sugestoesJogadoresRelatorio');
     const termo = normalizarBusca(pesquisa);
@@ -960,43 +1024,18 @@
       }
   });
 
+  let atrasoBuscaHistorico = null;
+
+  function buscarHistoricoComAtraso() {
+    clearTimeout(atrasoBuscaHistorico);
+    atrasoBuscaHistorico = setTimeout(recarregarHistorico, 250);
+  }
+
   // ---------------------------------------------------------------------------
   // Dados
   // ---------------------------------------------------------------------------
 
-  async function carregarCash() {
-
-    const { data: mesasDB, error: erroMesas } = await client
-      .from('cash_mesas')
-      .select('id,nome,status,iniciado_em')
-      .order('iniciado_em', { ascending: false });
-
-    if (erroMesas) {
-      console.error(erroMesas);
-      cashAtivado = false;
-      mesasCash = [];
-      recolhimentosCash = [];
-      movsMesasCash = [];
-    } else {
-      cashAtivado = true;
-      mesasCash = mesasDB || [];
-      [recolhimentosCash, movsMesasCash] = await Promise.all([
-        buscarTodas(() => client
-          .from('cash_mesa_recolhimentos')
-          .select('id,mesa_id,tipo,valor')
-          .order('id', { ascending: true })),
-        buscarTodas(() => client
-          .from('movimentacoes')
-          .select('id,mesa_id,tipo,valor')
-          .not('mesa_id', 'is', null)
-          .order('id', { ascending: true }))
-      ]);
-    }
-
-    renderizarCashMesas();
-  }
-
-  const CARGAS_ABA = { resumo: carregarResumo, historico: carregarHistorico, cash: carregarCash };
+  const CARGAS_ABA = { resumo: carregarResumo, historico: () => carregarHistorico(true), cash: carregarCash };
 
   // Busca a aba aberta se algo mudou desde a última vez. Uma carga por vez
   // por aba; se pedirem outra durante a carga, roda de novo no fim.
@@ -1018,11 +1057,11 @@
     });
   }
 
-  let atrasoBuscaHistorico = null;
-
-  function buscarHistoricoComAtraso() {
-    clearTimeout(atrasoBuscaHistorico);
-    atrasoBuscaHistorico = setTimeout(recarregarHistorico, 250);
+  // Botão "Tentar de novo" dos avisos de erro.
+  function recarregarAba(aba) {
+    abaSuja[aba] = true;
+    if (aba === 'historico') jogadoresSujo = true;
+    if (aba === abaAtual) carregarAbaAtual();
   }
 
   // tabelas: o que mudou (aviso do Realtime); sem argumento = tudo.
@@ -1047,10 +1086,7 @@
     }
   });
 
-  document.addEventListener('keydown', function(e) {
-    if (e.key === 'Escape') fecharModalDetalheHistorico();
-  });
-
+  mostrarPeriodoResumo();
   trocarAba(location.hash.replace('#', '') || 'resumo');
 
   (async function inicializar() {
@@ -1076,6 +1112,8 @@
       tabelas: ['movimentacoes', 'jogadores', 'cash_mesas', 'cash_mesa_recolhimentos'],
       aoMudar: tabelas => {
         if (!tabelas && Date.now() - inicioPagina < 5000) return;
+        // "Hoje" muda sozinho às 06:00: a próxima carga já usa o dia novo.
+        mostrarPeriodoResumo();
         carregarDados(tabelas);
       }
     });
