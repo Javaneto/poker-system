@@ -33,11 +33,17 @@ jobs:
         uses: actions/checkout@v4
       - name: Setup Pages
         uses: actions/configure-pages@v5
+      - name: Montar só os arquivos do site
+        # Publica só o que o navegador usa: páginas, estilos e scripts.
+        # SQL, documentos (.md), a função do Supabase e o resto ficam de fora.
+        run: |
+          mkdir _site
+          cp *.html *.css _site/
+          cp -r js _site/
       - name: Upload artifact
         uses: actions/upload-pages-artifact@v3
         with:
-          # Upload entire repository
-          path: '.'
+          path: '_site'
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v5

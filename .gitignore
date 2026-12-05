@@ -1,0 +1,5 @@
+# Ficam só no computador: não vão para o GitHub nem para o site.
+# (SQL do banco, documentos de trabalho e a função do Supabase.)
+sql/
+*.md
+supabase/
