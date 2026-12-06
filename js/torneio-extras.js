@@ -108,7 +108,7 @@ function abrirRelatorioTorneio() {
     <div class="topbar" style="margin-bottom:8px;">
       <h2 style="margin:0;" id="relTitulo">Relatório do Torneio</h2>
       <div style="display:flex;gap:8px;">
-        <button class="btn-gray" onclick="imprimirRelatorioTorneio()">Imprimir / PDF</button>
+        <button class="btn-gray" data-click="imprimirRelatorioTorneio()">Imprimir / PDF</button>
       </div>
     </div>
     <div id="relConteudo"></div>
@@ -358,7 +358,7 @@ function renderizarPontosClassificacao() {
     ${rankingsClassificacao.map((item, i) => `
       <div class="classif-ranking">
         <label class="classif-ranking-info">
-          <input type="checkbox" ${item.conta ? 'checked' : ''} onchange="rankingsClassificacao[${i}].conta = this.checked">
+          <input type="checkbox" ${item.conta ? 'checked' : ''} data-change="marcarRankingClassif(${i}, this.checked)">
           <span>
             <strong>${escapeHtml(item.ranking.nome)}</strong>
             <span class="classif-ranking-total" data-i="${i}">${textoTotalRankingClassif(item)}</span>
@@ -366,10 +366,29 @@ function renderizarPontosClassificacao() {
         </label>
         <input type="number" step="1" class="classif-ajuste" value="${Number(item.ajuste) || ''}" placeholder="Ajuste ±"
           title="Pontos a mais ou a menos no total deste torneio"
-          oninput="rankingsClassificacao[${i}].ajuste = Number(this.value) || 0; atualizarTotaisRankingClassif()">
+          data-input="alterarAjusteRankingClassif(${i}, this.value)">
       </div>
     `).join('')}
   `;
+}
+
+// Campos da Classificação (data-input / data-change no HTML).
+function marcarRankingClassif(i, marcado) {
+  if (rankingsClassificacao[i]) rankingsClassificacao[i].conta = marcado;
+}
+
+function alterarAjusteRankingClassif(i, valor) {
+  if (rankingsClassificacao[i]) rankingsClassificacao[i].ajuste = Number(valor) || 0;
+  atualizarTotaisRankingClassif();
+}
+
+function alterarPosicaoClassif(i, valor) {
+  if (classificacaoTorneioAtual[i]) classificacaoTorneioAtual[i].posicao = valor;
+  atualizarTotaisRankingClassif();
+}
+
+function alterarEliminadoPorClassif(i, valor) {
+  if (classificacaoTorneioAtual[i]) classificacaoTorneioAtual[i].eliminado_por = valor;
 }
 
 // Atualiza só os textos dos totais (sem redesenhar, para não perder o foco do campo).
@@ -392,14 +411,14 @@ async function abrirClassificacaoTorneio() {
       na ordem da lista, e nunca preenche o 1º lugar.
     </p>
     <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px;">
-      <button class="btn-gray" onclick="numerarClassificacaoPelaOrdem()">Preenchimento Automático</button>
-      <button class="btn-gray" onclick="limparClassificacao()">Limpar</button>
+      <button class="btn-gray" data-click="numerarClassificacaoPelaOrdem()">Preenchimento Automático</button>
+      <button class="btn-gray" data-click="limparClassificacao()">Limpar</button>
     </div>
     <div id="classifLista" style="max-height:45vh;overflow-y:auto;"></div>
     <div id="classifPontos" class="classif-pontos"></div>
     <div class="modal-acoes" style="margin-top:14px;">
-      <button class="btn-gray" data-fechar-modal onclick="document.getElementById('modalClassificacaoTorneio').classList.remove('aberto')">Cancelar</button>
-      <button class="btn-green" id="btnSalvarClassificacao" onclick="salvarClassificacaoTorneio()">Salvar classificação</button>
+      <button class="btn-gray" data-fechar-modal data-click="fecharModalPorId('modalClassificacaoTorneio')">Cancelar</button>
+      <button class="btn-green" id="btnSalvarClassificacao" data-click="salvarClassificacaoTorneio()">Salvar classificação</button>
     </div>
   `, 560, { fecharAoTocarFora: false });
 
@@ -486,9 +505,9 @@ function renderizarClassificacao() {
     <div class="classif-linha">
       <input type="number" min="1" step="1" inputmode="numeric" class="classif-pos" value="${escapeHtml(c.posicao)}" placeholder="Pos." data-i="${i}"
         ${c.travada ? `disabled title="${c.pago ? 'Prêmio já pago: para mudar, desfaça a eliminação no Diretor' : 'Colocação premiada: o torneio já foi encerrado'}"` : ''}
-        oninput="classificacaoTorneioAtual[${i}].posicao = this.value; atualizarTotaisRankingClassif()">
+        data-input="alterarPosicaoClassif(${i}, this.value)">
       <strong class="classif-nome">${escapeHtml(c.jogador)}${c.pago ? '<span class="classif-premiado pago">Prêmio pago · travado</span>' : c.travada ? '<span class="classif-premiado">Premiado · travado</span>' : ''}</strong>
-      <select class="classif-elim" data-i="${i}" ${c.travada ? 'disabled' : ''} onchange="classificacaoTorneioAtual[${i}].eliminado_por = this.value" title="Eliminado por">
+      <select class="classif-elim" data-i="${i}" ${c.travada ? 'disabled' : ''} data-change="alterarEliminadoPorClassif(${i}, this.value)" title="Eliminado por">
         <option value="">Eliminado por...</option>
         ${nomes.filter(n => n !== c.jogador).map(n => `<option value="${escapeHtml(n)}" ${n === c.eliminado_por ? 'selected' : ''}>${escapeHtml(n)}</option>`).join('')}
       </select>

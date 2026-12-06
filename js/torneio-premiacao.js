@@ -183,16 +183,16 @@ function renderizarLinhasPremiacao() {
       <input type="number" inputmode="decimal" min="0" step="0.01" aria-label="Valor da ${i + 1}ª posição"
         value="${p.valor == null ? '' : tsCentavos(p.valor) / 100}" placeholder="Restante"
         ${paga ? 'disabled title="Prêmio já pago: valor travado"' : ''}
-        oninput="alterarValorPosicaoPremio(${i}, this.value)">
+        data-input="alterarValorPosicaoPremio(${i}, this.value)">
       <button type="button" class="ap-btn-icone${p.textoAtivo ? ' ativo' : ''}" title="Texto antes do valor (ex.: Bilhete)"
         aria-label="Texto da ${i + 1}ª posição" aria-pressed="${p.textoAtivo ? 'true' : 'false'}" ${paga ? 'disabled' : ''}
-        onclick="alternarTextoPosicaoPremio(${i})">${AP_ICONE_TEXTO}</button>
+        data-click="alternarTextoPosicaoPremio(${i})">${AP_ICONE_TEXTO}</button>
       <button type="button" class="ap-btn-icone remover" title="${naoRemove ? 'Não dá para remover: há prêmio pago nesta posição ou abaixo dela' : 'Remover posição'}"
         aria-label="Remover ${i + 1}ª posição" ${naoRemove ? 'disabled' : ''}
-        onclick="removerPosicaoPremio(${i})">${AP_ICONE_REMOVER}</button>
+        data-click="removerPosicaoPremio(${i})">${AP_ICONE_REMOVER}</button>
       ${p.textoAtivo ? `
         <input type="text" class="ap-texto" maxlength="60" placeholder="Ex: Bilhete" aria-label="Texto da ${i + 1}ª posição"
-          value="${escapeHtml(p.texto || '')}" ${paga ? 'disabled' : ''} oninput="alterarTextoPosicaoPremio(${i}, this.value)">
+          value="${escapeHtml(p.texto || '')}" ${paga ? 'disabled' : ''} data-input="alterarTextoPosicaoPremio(${i}, this.value)">
       ` : ''}
       ${paga ? `<span class="ap-linha-pago">Pago a ${escapeHtml(paga.jogador)} na eliminação</span>` : ''}
     </div>
@@ -265,7 +265,7 @@ function renderizarHistoricoAjustes() {
           ${a.observacao ? `<span class="cg-obs">${escapeHtml(a.observacao)}</span>` : ''}
         </div>
         <strong>${valor > 0 ? '+' : '−'} ${formatarMoeda(Math.abs(valor))}</strong>
-        <button type="button" class="cg-fin-desfazer" title="Desfazer" aria-label="Desfazer ajuste" onclick="desfazerAjustePremiacao(${Number(a.id)})">${AP_ICONE_LIXEIRA}</button>
+        <button type="button" class="cg-fin-desfazer" title="Desfazer" aria-label="Desfazer ajuste" data-click="desfazerAjustePremiacao(${Number(a.id)})">${AP_ICONE_LIXEIRA}</button>
       </div>
     `;
   });
