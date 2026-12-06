@@ -895,10 +895,7 @@
         p_esperado: vinculosEsperados
       });
 
-      if (error) {
-        if (!funcaoAusente(error)) throw error;
-        await salvarVinculosSemFuncao(marcados);
-      }
+      if (error) throw error;
 
       fecharModal('modalVinculos');
       await carregarDados();
@@ -908,27 +905,6 @@
       await mostrarAlerta(mensagemErroBanco(erro, 'Não foi possível salvar os torneios do ranking. Confira a internet e tente de novo.'));
     } finally {
       destravar('vinculos', btn);
-    }
-  }
-
-  // Banco sem o sql/029: grava só a diferença (sem apagar tudo antes).
-  async function salvarVinculosSemFuncao(marcados) {
-
-    const desejados = new Map(marcados.map(m => [m.torneio_id, m.ajuste]));
-    const removidos = vinculosEsperados.filter(v => !desejados.has(v.torneio_id)).map(v => v.torneio_id);
-    const antes = new Map(vinculosEsperados.map(v => [v.torneio_id, v.ajuste]));
-    const mudados = marcados
-      .filter(m => !antes.has(m.torneio_id) || antes.get(m.torneio_id) !== m.ajuste)
-      .map(m => ({ ranking_id: rankingAtual.id, torneio_id: m.torneio_id, ajuste_pontos: m.ajuste }));
-
-    if (removidos.length) {
-      const { error } = await client.from('ranking_torneios').delete().eq('ranking_id', rankingAtual.id).in('torneio_id', removidos);
-      if (error) throw error;
-    }
-
-    if (mudados.length) {
-      const { error } = await client.from('ranking_torneios').upsert(mudados, { onConflict: 'ranking_id,torneio_id' });
-      if (error) throw error;
     }
   }
 
@@ -1025,14 +1001,7 @@
         p_chave: chaveAjuste
       });
 
-      if (error) {
-        if (!funcaoAusente(error)) throw error;
-        // Banco sem o sql/029: grava direto (a trava evita o duplo clique).
-        const nome = jogadoresAjuste.find(j => j.id === jogadorId)?.nome || '';
-        const { error: erroInserir } = await client.from('ranking_ajustes')
-          .insert([{ ranking_id: rankingAtual.id, jogador_id: jogadorId, jogador: nome, pontos, motivo: motivo || null }]);
-        if (erroInserir) throw erroInserir;
-      }
+      if (error) throw error;
 
       chaveAjuste = null;
       document.getElementById('ajPontos').value = '';

@@ -664,10 +664,7 @@
       const fim = Date.now();
 
       if (error) {
-        // Banco ainda sem o sql/026: segue com a hora do aparelho (e não
-        // pergunta de novo a cada carga).
-        if (funcaoAusente(error)) horaSincronizadaEm = Date.now();
-        else console.error('Erro ao ler a hora do servidor:', error);
+        console.error('Erro ao ler a hora do servidor:', error);
         return;
       }
 
@@ -1187,11 +1184,6 @@
       });
       const fim = Date.now();
 
-      if (funcaoAusente(error)) {
-        await avancarNivelSemFuncao(torneio);
-        return;
-      }
-
       if (error) throw error;
 
       if (data?.agora) ajustarDiferencaServidor(data.agora, inicio, fim);
@@ -1223,40 +1215,6 @@
     } finally {
       avancoEmAndamento = false;
     }
-  }
-
-  // Banco ainda sem o sql/026: grava direto, só se o tempo acabou com níveis
-  // válidos e se ninguém avançou antes (relogio_iniciado_em igual).
-  async function avancarNivelSemFuncao(torneio) {
-
-    const novosDados = tsProximoEstadoRelogio(torneio, niveisDoTorneio(), agoraServidorMs());
-
-    if (!novosDados) {
-      avancoBloqueadoPara = chaveRelogio(torneio);
-      return;
-    }
-
-    let consulta = client.from('torneios').update(novosDados).eq('id', torneio.id);
-
-    consulta = torneio.relogio_iniciado_em
-      ? consulta.eq('relogio_iniciado_em', torneio.relogio_iniciado_em)
-      : consulta.is('relogio_iniciado_em', null);
-
-    const { data, error } = await consulta.select();
-
-    if (error) throw error;
-
-    if (data && data.length > 0) {
-      if (torneioAtual?.id === torneio.id) {
-        torneioAtual = { ...torneioAtual, ...data[0] };
-        renderizarDados();
-      }
-      return;
-    }
-
-    // Outra tela (Diretor ou outra TV) avançou primeiro.
-    proximaTentativaAvancoEm = Date.now() + 3000;
-    pedirCarga(new Set(['torneios']));
   }
 
   // ---- Tela sempre acordada ----

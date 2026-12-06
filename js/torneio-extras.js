@@ -5,7 +5,6 @@
  * Classificação e eliminação passam por funções do banco (sql/028): ele
  * calcula a posição com o torneio travado, recusa posição repetida e não
  * deixa mudar as colocações que receberam prêmio depois do encerramento.
- * Enquanto o sql/028 não foi rodado, usa o caminho antigo.
  *
  * Usa globais do diretor.html: client, torneioAtual, movimentacoesTorneio,
  * resultadosTorneio, NOMES_BUYIN, adminLiberado, carregarDados, atualizarTela,
@@ -585,7 +584,6 @@ async function salvarClassificacaoTorneio() {
 
   let error = null;
   let data = null;
-  let aviso = '';
 
   try {
     if (esperados) {
@@ -596,23 +594,14 @@ async function salvarClassificacaoTorneio() {
         p_rankings: rankings,
         p_premios_esperados: esperados.map(p => ({ posicao: p.posicao, jogador_id: p.jogador_id, valor_cent: p.valor_cent }))
       }));
-      if (funcaoAusente(error)) {
-        sem031 = true;
-        if (esperados.length > 0) aviso = '\n\nO banco ainda não paga na hora (falta rodar o sql/031): os prêmios serão lançados no Encerrar.';
-      }
-    }
-
-    if (!esperados || funcaoAusente(error)) {
+    } else {
       ({ error } = await client.rpc('salvar_classificacao_torneio', {
         p_torneio_id: torneioAtual.id,
         p_resultados: resultados,
         p_esperado: classificacaoEsperada,
         p_rankings: rankings
       }));
-      data = null;
     }
-
-    if (funcaoAusente(error)) error = await salvarClassificacaoSemFuncao(comPosicao);
   } catch (erro) {
     error = erro;
   } finally {
@@ -636,49 +625,7 @@ async function salvarClassificacaoTorneio() {
 
   await mostrarAlerta((contam.length > 0
     ? `Classificação salva (${comPosicao.length} jogador(es)).${textoPagos} Conta no Ranking: ${contam.map(r => r.ranking.nome).join(', ')}.`
-    : `Classificação salva (${comPosicao.length} jogador(es)).${textoPagos} Marque um ranking em "Pontos no Ranking" para este torneio contar.`) + aviso);
-}
-
-// Banco sem o sql/028: apaga e grava de novo (as colocações já foram
-// conferidas na tela, então o banco não recusa depois de apagar). Devolve o erro.
-async function salvarClassificacaoSemFuncao(comPosicao) {
-
-  const torneioId = torneioAtual.id;
-
-  const { error: erroApagar } = await client.from('torneio_resultados').delete().eq('torneio_id', torneioId);
-  if (erroApagar) return erroApagar;
-
-  if (comPosicao.length > 0) {
-    const { error: erroInserir } = await client.from('torneio_resultados').insert(
-      comPosicao.map(c => ({
-        torneio_id: torneioId,
-        jogador: c.jogador,
-        posicao: c.posicao,
-        eliminado_por: c.eliminado_por || null
-      }))
-    );
-    if (erroInserir) return erroInserir;
-  }
-
-  if (rankingsClassificacaoComErro) return null;
-
-  const contam = rankingsClassificacao.filter(r => r.conta);
-  const naoContam = rankingsClassificacao.filter(r => !r.conta).map(r => r.ranking.id);
-
-  if (contam.length > 0) {
-    const { error } = await client.from('ranking_torneios').upsert(
-      contam.map(r => ({ ranking_id: r.ranking.id, torneio_id: torneioId, ajuste_pontos: Number(r.ajuste) || 0 })),
-      { onConflict: 'ranking_id,torneio_id' }
-    );
-    if (error) return error;
-  }
-
-  if (naoContam.length > 0) {
-    const { error } = await client.from('ranking_torneios').delete().eq('torneio_id', torneioId).in('ranking_id', naoContam);
-    if (error) return error;
-  }
-
-  return null;
+    : `Classificação salva (${comPosicao.length} jogador(es)).${textoPagos} Marque um ranking em "Pontos no Ranking" para este torneio contar.`));
 }
 
 // ---------------------------------------------------------------------------
@@ -831,8 +778,7 @@ function eliminarJogadorTorneio(nome, jogadorId) {
   return enfileirarEliminacao(async () => {
 
     let error = null;
-    let aviso = '';
-    // null: sem pagamento na hora (banco sem o sql/031 ou torneio encerrado).
+    // null: sem pagamento na hora (torneio encerrado).
     let esperados = null;
 
     // Dentro da fila: as colocações já incluem a eliminação anterior.
@@ -854,20 +800,12 @@ function eliminarJogadorTorneio(nome, jogadorId) {
           p_jogador_id: Number(jogadorId),
           p_premios_esperados: esperados.map(p => ({ posicao: p.posicao, jogador_id: p.jogador_id, valor_cent: p.valor_cent }))
         }));
-        if (funcaoAusente(error)) {
-          sem031 = true;
-          if (esperados.length > 0) aviso = 'O banco ainda não paga na eliminação (falta rodar o sql/031): o prêmio será lançado no Encerrar.';
-        }
-      }
-
-      if (!esperados || funcaoAusente(error)) {
+      } else {
         ({ error } = await client.rpc('eliminar_jogador_torneio', {
           p_torneio_id: torneioId,
           p_jogador_id: Number(jogadorId)
         }));
       }
-
-      if (funcaoAusente(error)) error = await eliminarSemFuncao(nome);
     } catch (erro) {
       error = erro;
     }
@@ -875,41 +813,10 @@ function eliminarJogadorTorneio(nome, jogadorId) {
     if (error) {
       console.error(error);
       await mostrarAlerta(mensagemErroGravar(error, 'Erro ao eliminar o jogador. Tente de novo.'));
-    } else if (aviso) {
-      await mostrarAlerta(aviso);
     }
 
     await carregarDados();
   });
-}
-
-// Banco sem o sql/028: confere as colocações de agora e grava. Devolve o erro.
-async function eliminarSemFuncao(nome) {
-
-  await carregarResultadosTorneio();
-
-  if (resultadosTorneio.some(r => r.jogador === nome)) return null;
-
-  const registrados = tsJogadoresRegistrados(movimentacoesTorneio);
-  const posicao = tsProximaPosicaoEliminacao(registrados.length, resultadosTorneio);
-
-  if (!posicao) return { message: 'SEM_COLOCACAO_LIVRE' };
-
-  const linhas = [{ jogador: nome, posicao }];
-
-  // Sobrou um jogador: ele é o campeão (1º), se a 1ª colocação ainda estiver livre.
-  const comPosicao = new Set([...resultadosTorneio.map(r => r.jogador), nome]);
-  const restantes = registrados.filter(j => !comPosicao.has(j));
-  const primeiroLivre = !resultadosTorneio.some(r => Number(r.posicao) === 1);
-
-  if (restantes.length === 1 && primeiroLivre) linhas.push({ jogador: restantes[0], posicao: 1 });
-
-  const { error } = await client.from('torneio_resultados').upsert(
-    linhas.map(l => ({ torneio_id: torneioAtual.id, jogador: l.jogador, posicao: l.posicao })),
-    { onConflict: 'torneio_id,jogador' }
-  );
-
-  return error;
 }
 
 async function desfazerEliminacaoTorneio(nome, jogadorId, { semConfirmar = false } = {}) {
@@ -963,7 +870,6 @@ async function desfazerEliminacaoTorneio(nome, jogadorId, { semConfirmar = false
         p_jogador_id: Number(jogadorId)
       }));
 
-      if (funcaoAusente(error)) error = await desfazerEliminacaoSemFuncao(nome);
     } catch (erro) {
       error = erro;
     }
@@ -975,28 +881,6 @@ async function desfazerEliminacaoTorneio(nome, jogadorId, { semConfirmar = false
 
     await carregarDados();
   });
-}
-
-// Banco sem o sql/028. Devolve o erro.
-async function desfazerEliminacaoSemFuncao(nome) {
-
-  const torneioId = torneioAtual.id;
-
-  const { error } = await client.from('torneio_resultados').delete().eq('torneio_id', torneioId).eq('jogador', nome);
-  if (error) return error;
-
-  await carregarResultadosTorneio();
-
-  // Voltou a ter mais de um jogador no torneio: o campeão automático deixa de valer.
-  const resumo = tsResumoJogadores(movimentacoesTorneio, resultadosTorneio);
-  const campeao = resultadosTorneio.find(r => Number(r.posicao) === 1);
-
-  if (campeao && resumo.restantes > 1) {
-    const { error: erroCampeao } = await client.from('torneio_resultados').delete().eq('torneio_id', torneioId).eq('jogador', campeao.jogador);
-    if (erroCampeao) return erroCampeao;
-  }
-
-  return null;
 }
 
 // Rebuy de quem está como eliminado: pergunta se ele voltou ao torneio.

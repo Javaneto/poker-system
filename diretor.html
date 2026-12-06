@@ -1841,9 +1841,8 @@
 
   // Grava uma mudança do relógio pelo banco. torneio: o estado que a tela
   // mostrava quando o diretor tocou no botão (o banco recusa se mudou).
-  // semFuncao(torneio): caminho antigo enquanto o sql/027 não foi rodado.
   // Devolve true se o relógio mudou.
-  async function executarAcaoRelogio(torneio, nomeFuncao, parametros, semFuncao, mensagemErro) {
+  async function executarAcaoRelogio(torneio, nomeFuncao, parametros, mensagemErro) {
 
     if (relogioAcaoEmAndamento) return false;
 
@@ -1855,14 +1854,12 @@
 
     try {
       const inicio = Date.now();
-      let { data, error } = await client.rpc(nomeFuncao, {
+      const { data, error } = await client.rpc(nomeFuncao, {
         p_torneio_id: torneio.id,
         p_iniciado_em_esperado: torneio.relogio_iniciado_em,
         ...parametros
       });
       const fim = Date.now();
-
-      if (funcaoAusente(error) && semFuncao) ({ data, error } = await semFuncao(torneio));
 
       if (error) throw error;
 
@@ -1894,26 +1891,6 @@
     return false;
   }
 
-  // Banco sem o sql/027: grava direto, só se ninguém mexeu no relógio antes
-  // (relogio_iniciado_em igual), com a hora do servidor medida pela tela.
-  async function gravarRelogioSemFuncao(torneio, novosDados) {
-
-    let consulta = client.from('torneios').update(novosDados).eq('id', torneio.id);
-
-    consulta = torneio.relogio_iniciado_em
-      ? consulta.eq('relogio_iniciado_em', torneio.relogio_iniciado_em)
-      : consulta.is('relogio_iniciado_em', null);
-
-    const { data, error } = await consulta.select();
-
-    if (error) return { data: null, error };
-
-    return {
-      data: data && data.length ? { ok: true, torneio: data[0] } : { ok: false, motivo: 'mudou' },
-      error: null
-    };
-  }
-
   async function alternarRelogio() {
 
     if (!podeMexerNoRelogio()) return;
@@ -1938,13 +1915,7 @@
       if (!confirmou) return;
     }
 
-    await executarAcaoRelogio(torneio, 'alternar_relogio_torneio', {}, t => {
-      const agora = agoraServidorMs();
-      const restante = tsSegundosRestantes(t, obterNiveisTorneioAtual(), agora) ?? 0;
-      return gravarRelogioSemFuncao(t, t.relogio_rodando
-        ? { relogio_rodando: false, relogio_segundos_restantes: restante, relogio_iniciado_em: null, tempo_decorrido_segundos: tsTempoDecorrido(t, agora) }
-        : { relogio_rodando: true, relogio_segundos_restantes: restante, relogio_iniciado_em: new Date(agora).toISOString() });
-    }, 'Erro ao atualizar o relógio. Tente de novo.');
+    await executarAcaoRelogio(torneio, 'alternar_relogio_torneio', {}, 'Erro ao atualizar o relógio. Tente de novo.');
   }
 
   function iniciarIntervaloManual() {
@@ -1978,19 +1949,8 @@
 
     fecharModalIntervalo();
 
-    await executarAcaoRelogio(torneioAtual, 'iniciar_intervalo_torneio', { p_minutos: minutos }, t => {
-      const agora = agoraServidorMs();
-      return gravarRelogioSemFuncao(t, {
-        relogio_em_intervalo: true,
-        relogio_intervalo_avanca_nivel: false,
-        relogio_segundos_pre_intervalo: tsSegundosRestantes(t, obterNiveisTorneioAtual(), agora) ?? 0,
-        relogio_segundos_restantes: minutos * 60,
-        relogio_iniciado_em: new Date(agora).toISOString(),
-        relogio_rodando: true,
-        tempo_decorrido_segundos: tsTempoDecorrido(t, agora),
-        intervalo_manual_minutos: minutos
-      });
-    }, 'Erro ao iniciar o intervalo. Tente de novo.');
+    await executarAcaoRelogio(torneioAtual, 'iniciar_intervalo_torneio', { p_minutos: minutos },
+      'Erro ao iniciar o intervalo. Tente de novo.');
   }
 
   // Encerrar o intervalo antes da hora (p_forcar): o nível começa agora.
@@ -1998,7 +1958,7 @@
 
     if (!podeMexerNoRelogio() || !torneioAtual.relogio_em_intervalo) return;
 
-    await executarAcaoRelogio(torneioAtual, 'avancar_nivel_torneio', { p_forcar: true }, null,
+    await executarAcaoRelogio(torneioAtual, 'avancar_nivel_torneio', { p_forcar: true },
       'Erro ao encerrar o intervalo. Tente de novo.');
   }
 
@@ -2068,18 +2028,8 @@
     travarBotao(btn, true);
 
     try {
-      await executarAcaoRelogio(torneio, 'editar_relogio_torneio', { p_nivel: indice, p_segundos: segundos }, t => {
-        const agora = agoraServidorMs();
-        return gravarRelogioSemFuncao(t, {
-          relogio_nivel_atual: indice,
-          relogio_em_intervalo: false,
-          relogio_intervalo_avanca_nivel: false,
-          relogio_segundos_pre_intervalo: null,
-          relogio_segundos_restantes: segundos,
-          relogio_iniciado_em: t.relogio_rodando ? new Date(agora).toISOString() : null,
-          tempo_decorrido_segundos: tsTempoDecorrido(t, agora)
-        });
-      }, 'Erro ao salvar o relógio. Tente de novo.');
+      await executarAcaoRelogio(torneio, 'editar_relogio_torneio', { p_nivel: indice, p_segundos: segundos },
+        'Erro ao salvar o relógio. Tente de novo.');
     } finally {
       travarBotao(btn, false);
     }
@@ -2175,32 +2125,18 @@
 
   // ---- Prêmio pago na eliminação (sql/031) ----
   // Com o torneio aberto, quem fica numa posição premiada recebe na hora (o
-  // lançamento de Prêmio guarda a posição em premio_posicao). Banco sem o
-  // sql/031 (sem a coluna): a tela usa o caminho antigo (paga no Encerrar).
-  let sem031 = false;
-
-  async function buscarMovimentacoesTorneio(torneioId) {
-    const consultar = colunas => buscarTodas(() => client
+  // lançamento de Prêmio guarda a posição em premio_posicao).
+  function buscarMovimentacoesTorneio(torneioId) {
+    return buscarTodas(() => client
       .from('movimentacoes')
-      .select(colunas)
+      .select(COLUNAS_MOV + ',premio_posicao')
       .eq('torneio_id', torneioId)
       .order('id', { ascending: true }));
-
-    if (!sem031) {
-      try {
-        return await consultar(COLUNAS_MOV + ',premio_posicao');
-      } catch (erro) {
-        if (erro?.code !== '42703') throw erro; // coluna ainda não existe
-        sem031 = true;
-      }
-    }
-
-    return consultar(COLUNAS_MOV);
   }
 
   // A tela paga o prêmio na eliminação / Classificação.
   function pagaNaEliminacao() {
-    return !sem031 && !!torneioAtual && torneioAtual.status === 'aberto';
+    return !!torneioAtual && torneioAtual.status === 'aberto';
   }
 
   // Prêmios já pagos neste torneio aberto: [{ id, posicao, jogador_id, jogador, valor_cent, fechado }].
@@ -2591,21 +2527,9 @@
       return;
     }
 
-    let { error: erroInsert } = await client
+    const { error: erroInsert } = await client
       .from('torneio_valores')
       .insert(tipos);
-
-    // Banco ainda sem a coluna de fichas (sql/010): salva sem as fichas e avisa.
-    let avisoFichas = false;
-
-    if (erroInsert && /fichas/.test(erroInsert.message || '')) {
-      ({ error: erroInsert } = await client.from('torneio_valores').insert(tipos.map(({ fichas, ...t }) => t)));
-      avisoFichas = !erroInsert && tipos.some(t => t.fichas > 0);
-    }
-
-    if (avisoFichas) {
-      await mostrarAlerta('Valores salvos, mas as fichas não. Rode o arquivo sql/010_fichas_torneio.sql no Supabase para ativar fichas, Chip Count e Avg Stack.');
-    }
 
     if (erroInsert) {
       btn.classList.remove('disabled');
@@ -2682,7 +2606,7 @@
     const atuais = resultadosTorneio.map(r => ({ jogador_id: Number(r.jogador_id), posicao: Number(r.posicao) }));
     const novos = preenchidas.map(p => ({ jogador_id: Number(inscritos.get(p.jogador)), posicao: p.posicao }));
 
-    let { error } = await client.rpc('salvar_classificacao_torneio', {
+    const { error } = await client.rpc('salvar_classificacao_torneio', {
       p_torneio_id: torneioAtual.id,
       p_resultados: [...resultadosTorneio.map(r => ({
         jogador_id: Number(r.jogador_id), posicao: Number(r.posicao), eliminado_por_id: r.eliminado_por_id ?? null
@@ -2690,13 +2614,6 @@
       p_esperado: atuais,
       p_rankings: []
     });
-
-    // Banco sem o sql/028: grava só as colocações novas.
-    if (funcaoAusente(error)) {
-      ({ error } = await client.from('torneio_resultados').insert(
-        preenchidas.map(p => ({ torneio_id: torneioAtual.id, jogador: p.jogador, posicao: p.posicao }))
-      ));
-    }
 
     if (error) {
       console.error(error);
@@ -3090,31 +3007,9 @@
   // A tela não baixa CPF nem telefone: com 3 dígitos ou mais o banco devolve
   // só o código de quem combina.
 
-  const cacheBuscaDigitos = new Map(); // dígitos → Set de ids
-  let esperaBuscaDigitos = null;
-  let buscaDigitosIndisponivel = false;
-
-  function idsPorDigitos(termo) {
-
-    const digitos = String(termo || '').replace(/\D/g, '');
-
-    if (digitos.length < 3 || buscaDigitosIndisponivel) return null;
-    if (cacheBuscaDigitos.has(digitos)) return cacheBuscaDigitos.get(digitos);
-
-    clearTimeout(esperaBuscaDigitos);
-    esperaBuscaDigitos = setTimeout(async () => {
-      const { data, error } = await client.rpc('buscar_jogadores_por_digitos', { p_digitos: digitos });
-      if (error) {
-        console.error(error);
-        if (funcaoAusente(error)) buscaDigitosIndisponivel = true;
-        return; // falha de rede: a próxima letra tenta de novo
-      }
-      cacheBuscaDigitos.set(digitos, new Set((data || []).map(r => String(r.id))));
-      if (document.getElementById('modalSelecionarJogador').classList.contains('aberto')) filtrarJogadoresModal();
-    }, 300);
-
-    return null;
-  }
+  const idsPorDigitos = criarBuscaPorDigitos(() => {
+    if (document.getElementById('modalSelecionarJogador').classList.contains('aberto')) filtrarJogadoresModal();
+  });
 
   // Inscritos no torneio atual (fizeram buy-in), pelo código do jogador.
   function idsInscritosTorneio() {
@@ -3931,13 +3826,6 @@
         p_nome: nome,
         p_niveis: niveisBlindAtual
       }));
-
-      if (funcaoAusente(error)) {
-        // Banco sem o sql/027: grava só a estrutura (o relógio não é mexido).
-        ({ error } = idEditando
-          ? await client.from('estruturas_blinds').update({ nome, niveis: niveisBlindAtual }).eq('id', idEditando)
-          : await client.from('estruturas_blinds').insert([{ nome, niveis: niveisBlindAtual }]));
-      }
     } catch (erro) {
       error = erro;
     } finally {
@@ -4272,38 +4160,6 @@
       p_tipo: valorTipo.tipo,
       p_chave: chave
     });
-
-    if (!funcaoAusente(error)) return error;
-
-    return gravarEntradaSemFuncao({ jogador, valorTipo, chave });
-  }
-
-  // Banco sem o sql/027: grava direto, com a chave da operação (chave
-  // repetida = a tentativa anterior já gravou). Prêmio em centavos.
-  async function gravarEntradaSemFuncao({ jogador, valorTipo, chave }) {
-
-    const ehBuyin = NOMES_BUYIN.includes(valorTipo.tipo);
-    const ehRebuy = NOMES_REBUY.includes(valorTipo.tipo);
-    const totalCentavos = paraCentavos(valorTipo.valor_total);
-    const rakeCentavos = paraCentavos(valorTipo.valor_rake);
-    const bountyCentavos = ehBuyin || ehRebuy ? paraCentavos(bountyDoTorneio()) : 0;
-
-    const { error } = await client.from('movimentacoes').insert([{
-      jogador_id: jogador.id,
-      jogador: jogador.nome,
-      tipo: ehBuyin ? 'Registro' : ehRebuy ? 'Rebuy' : 'Add-on',
-      valor: deCentavos(totalCentavos),
-      modalidade: 'Torneio',
-      tipo_registro: valorTipo.tipo,
-      torneio_id: torneioAtual.id,
-      valor_prize: deCentavos(Math.max(totalCentavos - rakeCentavos - bountyCentavos, 0)),
-      valor_rake: deCentavos(rakeCentavos),
-      pago: false,
-      data: new Date(agoraServidorMs()).toISOString(),
-      chave_operacao: chave
-    }]);
-
-    if (error?.code === '23505' && /chave_operacao/.test(error.message || '')) return null;
 
     return error;
   }

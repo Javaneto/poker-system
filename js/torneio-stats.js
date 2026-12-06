@@ -136,56 +136,6 @@ function tsRelogioPrecisaAvancar(torneio, niveis, agoraMs) {
   return restante !== null && restante <= 0;
 }
 
-// Próximo estado do relógio quando o tempo acaba (mesma regra da função
-// avancar_nivel_torneio do banco). Devolve os campos a gravar, ou null se não
-// dá para avançar (sem níveis ou próximo nível sem duração): assim a tela
-// nunca grava nível -1 nem fica avançando a cada segundo.
-// Usado só enquanto o banco ainda não tem o sql/026.
-function tsProximoEstadoRelogio(torneio, niveis, agoraMs) {
-  if (!torneio || !niveis || niveis.length === 0) return null;
-  const indice = tsIndiceNivel(torneio, niveis);
-  const nivel = niveis[indice];
-  const comum = {
-    relogio_iniciado_em: new Date(agoraMs).toISOString(),
-    relogio_rodando: true,
-    tempo_decorrido_segundos: tsTempoDecorrido(torneio, agoraMs)
-  };
-
-  if (torneio.relogio_em_intervalo && !torneio.relogio_intervalo_avanca_nivel) {
-    return {
-      ...comum,
-      relogio_em_intervalo: false,
-      relogio_intervalo_avanca_nivel: false,
-      relogio_segundos_pre_intervalo: null,
-      relogio_segundos_restantes: torneio.relogio_segundos_pre_intervalo ?? tsMinutosEmSegundos(nivel?.duracao)
-    };
-  }
-
-  const pausa = tsMinutosEmSegundos(nivel?.pausa);
-
-  if (torneio.relogio_em_intervalo || pausa <= 0) {
-    const proximo = Math.min(indice + 1, niveis.length - 1);
-    const segundos = tsMinutosEmSegundos(niveis[proximo]?.duracao);
-    if (segundos <= 0) return null;
-    return {
-      ...comum,
-      relogio_nivel_atual: proximo,
-      relogio_em_intervalo: false,
-      relogio_intervalo_avanca_nivel: false,
-      relogio_segundos_pre_intervalo: null,
-      relogio_segundos_restantes: segundos
-    };
-  }
-
-  return {
-    ...comum,
-    relogio_nivel_atual: indice,
-    relogio_em_intervalo: true,
-    relogio_intervalo_avanca_nivel: true,
-    relogio_segundos_restantes: pausa
-  };
-}
-
 // Pior colocação ainda livre (de N até 2) para o próximo eliminado.
 function tsProximaPosicaoEliminacao(totalRegistrados, resultados) {
   const usadas = new Set((resultados || []).map(r => Number(r.posicao)).filter(p => p > 0));

@@ -632,6 +632,37 @@ function normalizarBusca(texto) {
   return String(texto ?? '').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
 }
 
+// Busca por CPF / telefone no banco (sql/025). As telas não baixam CPF nem
+// telefone: com 3 dígitos ou mais, o banco devolve só o código de quem combina.
+// criarBuscaPorDigitos(aoChegar) devolve uma função idsPorDigitos(termo):
+//   null  = ainda não sabe (a resposta chega depois e chama aoChegar());
+//   Set   = códigos dos jogadores cujo CPF ou telefone contém esses dígitos.
+const cacheBuscaPorDigitos = new Map(); // dígitos → Set de ids
+
+function limparCacheBuscaPorDigitos() {
+  cacheBuscaPorDigitos.clear();
+}
+
+function criarBuscaPorDigitos(aoChegar) {
+  let espera = null;
+  return function idsPorDigitos(termo) {
+    const d = String(termo ?? '').replace(/[^0-9]/g, '');
+    if (d.length < 3) return null;
+    if (cacheBuscaPorDigitos.has(d)) return cacheBuscaPorDigitos.get(d);
+    clearTimeout(espera);
+    espera = setTimeout(async () => {
+      const { data, error } = await client.rpc('buscar_jogadores_por_digitos', { p_digitos: d });
+      if (error) {
+        console.error(error);
+        return; // falha de rede: a próxima letra tenta de novo
+      }
+      cacheBuscaPorDigitos.set(d, new Set((data || []).map(r => String(r.id))));
+      aoChegar();
+    }, 300);
+    return null;
+  };
+}
+
 // Busca de jogador usada no Cash Game, Diretor e Jogadores: nome, apelido, CPF ou
 // telefone (CPF/telefone comparam só os dígitos, a partir de 3 dígitos).
 // Ignora acentos e til: "Caiao" encontra "Caião".
@@ -1459,12 +1490,6 @@ async function estornarMovCentral(mov) {
 
   const { data, error } = await client.rpc('estornar_movimentacao', { p_id: Number(mov.id), p_motivo: motivo || null });
 
-  // Banco sem o sql/034: apaga como antes (fica no Log).
-  if (funcaoAusente(error)) {
-    await apagarMovCentral(mov.id);
-    return;
-  }
-
   if (error) {
     console.error(error);
     await mostrarAlerta(mensagemErroBanco(error, 'Erro ao estornar o lançamento. Tente de novo.'));
@@ -1571,12 +1596,6 @@ async function desfazerPremioCentral(mov) {
 
   const { data, error } = await client.rpc('desfazer_premio_torneio', { p_movimentacao_id: Number(mov.id) });
 
-  // Banco sem o sql/031: apaga o lançamento, como antes.
-  if (funcaoAusente(error)) {
-    await apagarMovCentral(mov.id);
-    return;
-  }
-
   // Prêmio que não foi pago na eliminação (sql/034): vai para o estorno.
   if (error && String(error.message || '').startsWith('USE_ESTORNO')) {
     await estornarMovCentral(mov);
@@ -1597,32 +1616,6 @@ async function desfazerPremioCentral(mov) {
   } else if (data?.repetido) {
     await mostrarAlerta('Nada foi desfeito: este prêmio já foi desfeito em outro aparelho.');
   }
-
-  await aposAlteracaoCentral();
-}
-
-async function apagarMovCentral(id) {
-
-  const { data, error } = await client
-    .from('movimentacoes')
-    .delete()
-    .eq('id', id)
-    .is('sessao_finalizada_em', null)
-    .select('id');
-
-  if (error) {
-    await mostrarAlerta(mensagemErroBanco(error, 'Erro ao desfazer movimentação'));
-    console.error(error);
-    return;
-  }
-
-  if (!data || data.length === 0) {
-    await mostrarAlerta('Nada foi desfeito: esta movimentação já foi fechada ou desfeita em outro aparelho.');
-    await aposAlteracaoCentral();
-    return;
-  }
-
-  console.log('Movimentação desfeita:', id);
 
   await aposAlteracaoCentral();
 }

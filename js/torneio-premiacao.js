@@ -17,7 +17,7 @@
  * As gravações passam por funções do banco (sql/028): elas conferem a soma
  * contra o prêmio total, recusam torneio encerrado e mudança feita em outro
  * aparelho, e os ajustes têm chave de operação (Enter repetido ou queda de
- * rede não duplicam). Enquanto o sql/028 não foi rodado, usa o caminho antigo.
+ * rede não duplicam).
  *
  * Usa as variáveis e funções da página do Diretor (torneioAtual, client,
  * carregarDados, premiosTorneioAtual, travarBotao, mensagemErroGravar...).
@@ -40,12 +40,6 @@ let apChaveAjuste = null;
 const AP_ICONE_TEXTO = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7V5h16v2M9 19h6M12 5v14"/></svg>';
 const AP_ICONE_REMOVER = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>';
 const AP_ICONE_LIXEIRA = '<svg class="cg-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6M10 11v6M14 11v6"/></svg>';
-
-// Banco sem o sql/028.
-const AP_ERRO_SEM_FUNCAO = {
-  code: 'SEM_FUNCAO',
-  message: 'O banco ainda não foi atualizado para esta função. Rode o arquivo sql/028_encerramento_torneio.sql no Supabase (SQL Editor) e tente de novo.'
-};
 
 function apMensagemErro(error, padrao) {
   return error?.code === 'SEM_FUNCAO' ? error.message : mensagemErroGravar(error, padrao);
@@ -364,11 +358,6 @@ async function apGravarPremiacao(lista, esperada, mensagemErro, btn) {
       p_premiacao: lista,
       p_esperada: esperada
     }));
-
-    // Banco sem o sql/028: grava direto (sem conferir no banco).
-    if (funcaoAusente(error)) {
-      ({ error } = await client.from('torneios').update({ premiacao_manual: lista }).eq('id', torneioAtual.id));
-    }
   } catch (erro) {
     error = erro;
   } finally {
@@ -638,16 +627,13 @@ async function confirmarAjusteValorPremio() {
 
   const chave = apChaveAjuste || (apChaveAjuste = gerarChaveOperacao());
 
-  const gravou = await apGravarAjuste(async () => {
-    const r = await client.rpc('ajustar_premio_torneio', {
-      p_torneio_id: torneioAtual.id,
-      p_valor: delta,
-      p_observacao: observacao,
-      p_proxima_posicao: proximaPosicao,
-      p_chave: chave
-    });
-    return funcaoAusente(r.error) ? { error: AP_ERRO_SEM_FUNCAO } : r;
-  }, 'Erro ao ajustar o prêmio. Tente de novo.');
+  const gravou = await apGravarAjuste(() => client.rpc('ajustar_premio_torneio', {
+    p_torneio_id: torneioAtual.id,
+    p_valor: delta,
+    p_observacao: observacao,
+    p_proxima_posicao: proximaPosicao,
+    p_chave: chave
+  }), 'Erro ao ajustar o prêmio. Tente de novo.');
 
   if (gravou && proximaPosicao) apEditado = false;
 }
@@ -671,16 +657,12 @@ async function confirmarSubtrairProximaPosicao() {
   const valor = r.valores[r.valores.length - 1];
   const chave = apChaveAjuste || (apChaveAjuste = gerarChaveOperacao());
 
-  const gravou = await apGravarAjuste(async () => {
-    const res = await client.rpc('subtrair_premio_proxima_posicao', {
-      p_torneio_id: torneioAtual.id,
-      p_valor: valor,
-      p_observacao: observacao,
-      p_chave: chave
-    });
-
-    return funcaoAusente(res.error) ? { error: AP_ERRO_SEM_FUNCAO } : res;
-  }, 'Erro ao premiar a próxima posição. Tente de novo.');
+  const gravou = await apGravarAjuste(() => client.rpc('subtrair_premio_proxima_posicao', {
+    p_torneio_id: torneioAtual.id,
+    p_valor: valor,
+    p_observacao: observacao,
+    p_chave: chave
+  }), 'Erro ao premiar a próxima posição. Tente de novo.');
 
   if (gravou) apEditado = false;
 }

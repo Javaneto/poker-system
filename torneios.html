@@ -909,12 +909,6 @@
         p_chave: chaveNovoTorneio
       });
 
-      if (funcaoAusente(error)) {
-        // Banco ainda sem o sql/026: caminho antigo (três gravações).
-        if (await criarTorneioSemFuncao(dados)) window.location.href = 'diretor.html';
-        return;
-      }
-
       if (error) {
         console.error(error);
         await mostrarAlerta(erroDeRede(error)
@@ -933,51 +927,6 @@
     } finally {
       travarCriacao(false);
     }
-  }
-
-  // Caminho antigo, só enquanto o banco não tem o sql/026.
-  async function criarTorneioSemFuncao(dados) {
-
-    const { data: torneioCriado, error: erroTorneio } = await client
-      .from('torneios')
-      .insert([{
-        nome: dados.nome,
-        status: 'aberto',
-        premiacao_estrutura_id: dados.premiacaoId,
-        estrutura_blinds_id: dados.blindsId,
-        arredondamento_premiacao: dados.arredondamento,
-        limite_rebuy: dados.limiteRebuy,
-        limite_addon: dados.limiteAddon
-      }])
-      .select()
-      .single();
-
-    if (erroTorneio) {
-      console.error(erroTorneio);
-      await mostrarAlerta('Erro ao criar torneio');
-      return false;
-    }
-
-    const { error: erroValores } = await client
-      .from('torneio_valores')
-      .insert(dados.tipos.map(t => ({ ...t, torneio_id: torneioCriado.id })));
-
-    if (erroValores) {
-      console.error(erroValores);
-      // Não deixa um torneio aberto sem valores para trás.
-      await client.from('torneios').delete().eq('id', torneioCriado.id);
-      await mostrarAlerta('Erro ao salvar os tipos de pagamento. O torneio não foi criado; tente de novo.');
-      return false;
-    }
-
-    const { error: erroConfig } = await client
-      .from('configuracoes')
-      .update({ torneio_atual_id: torneioCriado.id })
-      .eq('id', 1);
-
-    if (erroConfig) console.error(erroConfig);
-
-    return true;
   }
 
   // Menu "Torneios": com um único torneio ativo, abre direto no Diretor.
