@@ -63,6 +63,128 @@ function responderConfirm(valor) {
 }
 
 // ---------------------------------------------------------------------------
+// Ações dos botões sem código no HTML (permite a política de segurança CSP)
+// ---------------------------------------------------------------------------
+// Em vez do atributo onclick com código, o HTML usa data-click com o mesmo texto; também
+// data-input, data-change e data-enter (tecla Enter). O texto não é executado
+// como código: só aceita chamadas de função da página, separadas por ";", com
+// números, textos entre aspas, true/false/null, this, this.value,
+// this.checked e event. Como no onclick, vale do elemento clicado para fora.
+
+const cacheAcoesHtml = new Map();
+
+function interpretarAcaoHtml(texto) {
+  if (cacheAcoesHtml.has(texto)) return cacheAcoesHtml.get(texto);
+
+  const chamadas = [];
+  let i = 0;
+  const espacos = () => { while (i < texto.length && /\s/.test(texto[i])) i++; };
+  const falhar = () => { throw new Error(`Ação inválida no HTML: ${texto}`); };
+
+  function lerArgumento() {
+    espacos();
+    const c = texto[i];
+    if (c === "'" || c === '"') {
+      let valor = '';
+      i++;
+      while (i < texto.length && texto[i] !== c) {
+        if (texto[i] === '\\') i++;
+        valor += texto[i++];
+      }
+      if (texto[i] !== c) falhar();
+      i++;
+      return { valor };
+    }
+    const numero = /^-?\d+(\.\d+)?/.exec(texto.slice(i));
+    if (numero) { i += numero[0].length; return { valor: Number(numero[0]) }; }
+    const palavra = /^[A-Za-z_$][\w$]*(\.(value|checked))?/.exec(texto.slice(i));
+    if (!palavra) falhar();
+    i += palavra[0].length;
+    const fixos = { true: true, false: false, null: null, undefined };
+    if (palavra[0] in fixos) return { valor: fixos[palavra[0]] };
+    if (['this', 'this.value', 'this.checked', 'event'].includes(palavra[0])) return { especial: palavra[0] };
+    return falhar();
+  }
+
+  while (true) {
+    espacos();
+    if (i >= texto.length) break;
+    const nome = /^[A-Za-z_$][\w$]*/.exec(texto.slice(i));
+    if (!nome) falhar();
+    i += nome[0].length;
+    espacos();
+    if (texto[i++] !== '(') falhar();
+    const argumentos = [];
+    espacos();
+    if (texto[i] === ')') i++;
+    else {
+      while (true) {
+        argumentos.push(lerArgumento());
+        espacos();
+        const sep = texto[i++];
+        if (sep === ')') break;
+        if (sep !== ',') falhar();
+      }
+    }
+    chamadas.push({ nome: nome[0], argumentos });
+    espacos();
+    if (texto[i] === ';') i++;
+  }
+
+  cacheAcoesHtml.set(texto, chamadas);
+  return chamadas;
+}
+
+function executarAcaoHtml(texto, el, evento) {
+  let chamadas;
+  try {
+    chamadas = interpretarAcaoHtml(texto);
+  } catch (erro) {
+    console.error(erro);
+    return;
+  }
+  for (const { nome, argumentos } of chamadas) {
+    const fn = window[nome];
+    if (typeof fn !== 'function') {
+      console.error(`Ação do HTML sem função: ${nome}`);
+      return;
+    }
+    const valores = argumentos.map(a => {
+      if (!a.especial) return a.valor;
+      if (a.especial === 'this') return el;
+      if (a.especial === 'this.value') return el.value;
+      if (a.especial === 'this.checked') return el.checked;
+      return evento;
+    });
+    const r = fn(...valores);
+    if (r && typeof r.catch === 'function') r.catch(erro => console.error(erro));
+  }
+}
+
+function despacharAcaoHtml(evento, atributo) {
+  let el = evento.target instanceof Element ? evento.target : evento.target?.parentElement;
+  while (el && el !== document.documentElement) {
+    const texto = el.getAttribute(atributo);
+    if (texto) {
+      executarAcaoHtml(texto, el, evento);
+      if (evento.cancelBubble) return;
+    }
+    el = el.parentElement;
+  }
+}
+
+document.addEventListener('click', e => despacharAcaoHtml(e, 'data-click'));
+document.addEventListener('input', e => despacharAcaoHtml(e, 'data-input'));
+document.addEventListener('change', e => despacharAcaoHtml(e, 'data-change'));
+document.addEventListener('keydown', e => { if (e.key === 'Enter') despacharAcaoHtml(e, 'data-enter'); });
+
+// Ajudantes para ações que antes eram código solto no HTML.
+function selecionarConteudo(el) { el.select(); }
+function irParaPagina(endereco) { location.href = endereco; }
+function fecharModalPorId(id) { document.getElementById(id)?.classList.remove('aberto'); }
+function abrirCentralHistoricoComRecarga() { abrirCentralHistorico({ aoAlterar: carregarDados }); }
+
+// ---------------------------------------------------------------------------
 // Erros do banco
 // ---------------------------------------------------------------------------
 
@@ -851,8 +973,13 @@ function htmlItemCentral({ topo = '', titulo = '', detalhe = '', data = '', valo
   `;
 }
 
-function htmlVerMaisCentral(onclick) {
-  return `<div class="ch-mais"><button type="button" class="ch-btn" onclick="${onclick}">Ver mais</button></div>`;
+function htmlVerMaisCentral(acao) {
+  return `<div class="ch-mais"><button type="button" class="ch-btn" data-click="${acao}">Ver mais</button></div>`;
+}
+
+function verMaisSessoesCentral() {
+  centralHistorico.limiteSessoes += 30;
+  renderizarAbaCentralHistorico();
 }
 
 function garantirModalCentralHistorico() {
@@ -872,15 +999,15 @@ function garantirModalCentralHistorico() {
           <p>Estornar, reabrir sessões e restaurar</p>
         </div>
         <!-- O X automático do menu.js fica escondido: este é o X do cabeçalho; o Esc continua pelo menu.js. -->
-        <button type="button" class="ch-fechar" title="Fechar" aria-label="Fechar" onclick="fecharCentralHistorico()">${ICONE_CH.fechar}</button>
+        <button type="button" class="ch-fechar" title="Fechar" aria-label="Fechar" data-click="fecharCentralHistorico()">${ICONE_CH.fechar}</button>
       </div>
 
       <div class="ch-filtros">
         <div class="ch-abas" role="tablist" aria-label="Seções do histórico">
-          <button type="button" class="ch-aba" role="tab" data-aba="abertas" onclick="trocarAbaCentralHistorico('abertas')">Em aberto</button>
-          <button type="button" class="ch-aba" role="tab" data-aba="sessoes" onclick="trocarAbaCentralHistorico('sessoes')">Sessões finalizadas</button>
-          <button type="button" class="ch-aba" role="tab" data-aba="estornos" onclick="trocarAbaCentralHistorico('estornos')">Estornos</button>
-          <button type="button" class="ch-aba" role="tab" data-aba="log" onclick="trocarAbaCentralHistorico('log')">Log</button>
+          <button type="button" class="ch-aba" role="tab" data-aba="abertas" data-click="trocarAbaCentralHistorico('abertas')">Em aberto</button>
+          <button type="button" class="ch-aba" role="tab" data-aba="sessoes" data-click="trocarAbaCentralHistorico('sessoes')">Sessões finalizadas</button>
+          <button type="button" class="ch-aba" role="tab" data-aba="estornos" data-click="trocarAbaCentralHistorico('estornos')">Estornos</button>
+          <button type="button" class="ch-aba" role="tab" data-aba="log" data-click="trocarAbaCentralHistorico('log')">Log</button>
         </div>
         <label class="ch-busca">
           <span class="ch-busca-ico">${ICONE_CH.busca}</span>
@@ -1057,7 +1184,7 @@ async function renderizarAbertasCentral() {
         detalhe: htmlDetalhesMov(mov) + (somenteTorneio && mov.torneio_id == null ? ' · <em class="ch-obs">sem vínculo com o torneio (pode ser do cash)</em>' : ''),
         data: formatarDataHora(mov.data),
         valor: formatarMoeda(mov.valor),
-        acoes: `<button type="button" class="ch-btn ch-btn-perigo" onclick="desfazerMovCentral(${mov.id})">Estornar</button>`
+        acoes: `<button type="button" class="ch-btn ch-btn-perigo" data-click="desfazerMovCentral(${mov.id})">Estornar</button>`
       })).join('')}
     </div>
   `;
@@ -1123,8 +1250,8 @@ function htmlSessaoCentral({ i, jogador, entrada, saida, itens, finalizada, resu
         valor: textoSaldo(resultado),
         classeValor: classe,
         acoes: `
-          <button type="button" class="ch-btn" aria-expanded="false" aria-controls="chItens${i}" onclick="${acaoItens}">Itens</button>
-          <button type="button" class="ch-btn ch-btn-azul" onclick="${acaoReabrir}">Reabrir</button>
+          <button type="button" class="ch-btn" aria-expanded="false" aria-controls="chItens${i}" data-click="${acaoItens}">Itens</button>
+          <button type="button" class="ch-btn ch-btn-azul" data-click="${acaoReabrir}">Reabrir</button>
         `
       })}
       <div id="chItens${i}" class="ch-itens oculto"></div>
@@ -1208,7 +1335,7 @@ async function renderizarSessoesDaVisao(termo, filtradas) {
         acaoReabrir: `reabrirSessaoDaVisaoCentral(${i})`
       })).join('')}
     </div>
-    ${temMais ? htmlVerMaisCentral('centralHistorico.limiteSessoes += 30; renderizarAbaCentralHistorico();') : ''}
+    ${temMais ? htmlVerMaisCentral('verMaisSessoesCentral()') : ''}
   `;
 
   return { html, aoDesenhar };
@@ -1393,7 +1520,7 @@ async function renderizarLogCentral() {
 
   const periodos = `
     <div class="ch-periodos" role="group" aria-label="Período do Log">
-      ${PERIODOS_LOG.map(([valor, rotulo]) => `<button type="button" class="ch-chip${centralHistorico.periodoLog === valor ? ' ativa' : ''}" aria-pressed="${centralHistorico.periodoLog === valor}" onclick="trocarPeriodoLogCentral('${valor}')">${rotulo}</button>`).join('')}
+      ${PERIODOS_LOG.map(([valor, rotulo]) => `<button type="button" class="ch-chip${centralHistorico.periodoLog === valor ? ' ativa' : ''}" aria-pressed="${centralHistorico.periodoLog === valor}" data-click="trocarPeriodoLogCentral('${valor}')">${rotulo}</button>`).join('')}
     </div>
   `;
 
@@ -1435,7 +1562,7 @@ async function renderizarLogCentral() {
         detalhe: detalhe + (alteracao ? `${detalhe ? '<br>' : ''}${alteracao}` : ''),
         data: formatarDataHora(item.criado_em) + (item.usuario_email ? ' · ' + escapeHtml(item.usuario_email) : ''),
         valor: ehMov || ehRecolhimento ? formatarMoeda(dados.valor) : '',
-        acoes: podeRestaurar ? `<button type="button" class="ch-btn ch-btn-verde" onclick="restaurarMovCentral(${Number(item.id)})">Restaurar</button>` : ''
+        acoes: podeRestaurar ? `<button type="button" class="ch-btn ch-btn-verde" data-click="restaurarMovCentral(${Number(item.id)})">Restaurar</button>` : ''
       });
     }).join('')}
     </div>
@@ -1728,7 +1855,7 @@ async function renderizarEstornosCentral() {
         detalhe: partes.join(' · ') + justificativa + restauradoTexto,
         data: formatarDataHora(e.estornado_em) + (e.estornado_por ? ' · ' + escapeHtml(e.estornado_por) : ''),
         valor: formatarMoeda(e.valor),
-        acoes: restaurado ? '' : `<button type="button" class="ch-btn ch-btn-verde" onclick="restaurarEstornoCentral(${Number(e.id)})">Restaurar</button>`
+        acoes: restaurado ? '' : `<button type="button" class="ch-btn ch-btn-verde" data-click="restaurarEstornoCentral(${Number(e.id)})">Restaurar</button>`
       });
     }).join('')}
     </div>

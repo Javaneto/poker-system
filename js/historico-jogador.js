@@ -63,7 +63,7 @@ function hjGarantirModais() {
             <strong id="hjResultado">R$ 0,00</strong>
           </div>
 
-          <button type="button" id="hjBtnLancar" class="btn-green btn-com-icone" onclick="abrirLancamentoJogador()">
+          <button type="button" id="hjBtnLancar" class="btn-green btn-com-icone" data-click="abrirLancamentoJogador()">
             <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
             <span>Lançar</span>
           </button>
@@ -99,8 +99,8 @@ function hjGarantirModais() {
         </div>
 
         <div class="modal-acoes hj-acoes-rodape">
-          <button type="button" class="btn-gray" data-fechar-modal onclick="fecharHistoricoJogador()">Fechar</button>
-          <button type="button" id="hjBtnFechamento" class="btn-red" onclick="hjAbrirFechamento()">Fechamento</button>
+          <button type="button" class="btn-gray" data-fechar-modal data-click="fecharHistoricoJogador()">Fechar</button>
+          <button type="button" id="hjBtnFechamento" class="btn-red" data-click="hjAbrirFechamento()">Fechamento</button>
         </div>
       </div>
     </div>
@@ -112,11 +112,11 @@ function hjGarantirModais() {
         <p id="hjLancarResumo" class="modal-resumo"></p>
 
         <div class="hj-tipos-lancamento" role="group" aria-label="Tipo de lançamento">
-          <button type="button" id="hjBtnTipoPagamento" class="hj-tipo-lanc pagamento ativo" aria-pressed="true" onclick="selecionarTipoLancamento('Pagamento')">
+          <button type="button" id="hjBtnTipoPagamento" class="hj-tipo-lanc pagamento ativo" aria-pressed="true" data-click="selecionarTipoLancamento('Pagamento')">
             <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2v20M17 5.5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></svg>
             <span>Registrar Pagamento</span>
           </button>
-          <button type="button" id="hjBtnTipoCobranca" class="hj-tipo-lanc debito" aria-pressed="false" onclick="selecionarTipoLancamento('Cobrança')">
+          <button type="button" id="hjBtnTipoCobranca" class="hj-tipo-lanc debito" aria-pressed="false" data-click="selecionarTipoLancamento('Cobrança')">
             <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true"><path d="M5 12h14"/></svg>
             <span>Lançar Débito</span>
           </button>
@@ -131,8 +131,8 @@ function hjGarantirModais() {
         <p id="hjLancarDica" class="hj-dica"></p>
 
         <div class="modal-acoes">
-          <button type="button" class="btn-gray" data-fechar-modal onclick="hjFecharModal('modalLancarJogador')">Cancelar</button>
-          <button type="button" id="hjBtnConfirmarLancar" class="btn-green hj-btn-principal" onclick="confirmarLancamentoJogador()">Registrar Pagamento</button>
+          <button type="button" class="btn-gray" data-fechar-modal data-click="hjFecharModal('modalLancarJogador')">Cancelar</button>
+          <button type="button" id="hjBtnConfirmarLancar" class="btn-green hj-btn-principal" data-click="confirmarLancamentoJogador()">Registrar Pagamento</button>
         </div>
       </div>
     </div>
@@ -141,7 +141,7 @@ function hjGarantirModais() {
       <div class="modal-box hj-modal-fechamento">
         <div class="hj-titulo-fechamento">
           <h2 id="fechamentoTitulo">Fechamento</h2>
-          <button type="button" id="btnCopiarExtrato" class="btn-gray btn-com-icone hj-btn-copiar disabled" title="Copiar o extrato completo para enviar no WhatsApp" onclick="hjCopiarExtratoFechamento()">
+          <button type="button" id="btnCopiarExtrato" class="btn-gray btn-com-icone hj-btn-copiar disabled" title="Copiar o extrato completo para enviar no WhatsApp" data-click="hjCopiarExtratoFechamento()">
             ${HJ_ICONE_COPIAR}
             <span id="btnCopiarExtratoTexto">Copiar extrato</span>
           </button>
@@ -176,8 +176,8 @@ function hjGarantirModais() {
             <label class="hj-rotulo" for="fechValor" id="fechRotulo">Receber agora (R$)</label>
 
             <div class="hj-campo-valor">
-              <input type="number" id="fechValor" min="0" step="0.01" inputmode="decimal" placeholder="0,00" oninput="hjAtualizarFechamento()">
-              <button type="button" class="btn-gray" id="btnFechTudo" onclick="hjPreencherTudoFechamento()">Tudo</button>
+              <input type="number" id="fechValor" min="0" step="0.01" inputmode="decimal" placeholder="0,00" data-input="hjAtualizarFechamento()">
+              <button type="button" class="btn-gray" id="btnFechTudo" data-click="hjPreencherTudoFechamento()">Tudo</button>
             </div>
 
             <p class="hj-dica" id="fechDica"></p>
@@ -186,14 +186,14 @@ function hjGarantirModais() {
           </div>
 
           <label class="hj-caixa hj-check">
-            <input type="checkbox" id="fechConferi" onchange="hjAtualizarFechamento()">
+            <input type="checkbox" id="fechConferi" data-change="hjAtualizarFechamento()">
             <span id="fechTextoConferi"></span>
           </label>
         </div>
 
         <div class="modal-acoes hj-acoes-fechamento">
-          <button type="button" class="btn-gray" data-fechar-modal onclick="hjFecharModal('modalFechamento')">Cancelar</button>
-          <button type="button" id="btnConfirmarFechamento" class="btn-green disabled" onclick="hjConfirmarFechamento()">Confirmar fechamento</button>
+          <button type="button" class="btn-gray" data-fechar-modal data-click="hjFecharModal('modalFechamento')">Cancelar</button>
+          <button type="button" id="btnConfirmarFechamento" class="btn-green disabled" data-click="hjConfirmarFechamento()">Confirmar fechamento</button>
         </div>
       </div>
     </div>
@@ -403,7 +403,7 @@ function hjHtmlLinhaMov(mov, { comTorneio = false } = {}) {
       <span class="hj-mov-data">${hjDataCurta(mov.data)}</span>
       <div class="hj-mov-valor">
         <strong${classeValor}>${formatarMoeda(valor)}</strong>
-        <button type="button" class="hj-btn-imprimir" title="Imprimir" aria-label="Imprimir" onclick="imprimirMovimentacaoJogador(${Number(mov.id)})">${HJ_ICONE_IMPRIMIR}</button>
+        <button type="button" class="hj-btn-imprimir" title="Imprimir" aria-label="Imprimir" data-click="imprimirMovimentacaoJogador(${Number(mov.id)})">${HJ_ICONE_IMPRIMIR}</button>
       </div>
       ${mov.observacao ? `<span class="hj-mov-obs">${escapeHtml(mov.observacao)}</span>` : ''}
     </div>
