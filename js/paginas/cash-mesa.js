@@ -486,10 +486,7 @@
       ? `
         <div class="cg-status encerrado">${ICONE_RELOGIO}<span>Encerrado em ${formatarDataHora(mesa.encerrado_em)}</span></div>
         <button type="button" class="btn-gray cg-btn-largo${adminLiberado ? '' : ' disabled'}" data-click="reabrirMesa()">${ICONE_REABRIR}<span>Reabrir mesa</span></button>
-        ${mesaSemMovimentacoes()
-          ? `<button type="button" class="cg-btn-excluir cg-btn-largo${adminLiberado ? '' : ' disabled'}" data-click="excluirMesa()">${ICONE_LIXEIRA}<span>Excluir mesa</span></button>
-             <p class="cg-dica">Esta mesa não teve nenhuma movimentação: pode ser excluída.</p>`
-          : ''}
+        <button type="button" class="cg-btn-excluir cg-btn-largo${adminLiberado ? '' : ' disabled'}" data-click="excluirMesa()">${ICONE_LIXEIRA}<span>Excluir mesa</span></button>
       `
       : `
         <div class="cg-status andamento">${ICONE_RELOGIO}<span>Cash Game em andamento</span></div>
@@ -1122,11 +1119,17 @@
     return movs.length === 0 && recolhimentos.length === 0;
   }
 
-  // Excluir só vale para mesa encerrada sem nenhuma movimentação (nada some
-  // do financeiro). Confere de novo no banco antes de apagar.
+  // O botão aparece em toda mesa encerrada, mas excluir só vale para mesa sem
+  // nenhuma movimentação (nada some do financeiro). Com movimentação, avisa o
+  // porquê (como no Excluir torneio). O banco confere de novo antes de apagar.
   async function excluirMesa() {
 
-    if (!adminLiberado || !mesaEncerrada() || !mesaSemMovimentacoes()) return;
+    if (!adminLiberado || !mesaEncerrada()) return;
+
+    if (!mesaSemMovimentacoes()) {
+      await mostrarAlerta(avisoMesaComMovimentacoes(movs.length + recolhimentos.length));
+      return;
+    }
 
     if (!await mostrarConfirm(`Excluir ${mesa.nome}? A mesa não teve movimentações e será apagada da lista. Esta ação não pode ser desfeita.`)) return;
     if (gravando) return;
@@ -1139,6 +1142,10 @@
     }
   }
 
+  function avisoMesaComMovimentacoes(qtd) {
+    return `A mesa "${mesa.nome}" tem ${qtd ? qtd + ' movimentação(ões)' : 'movimentações'} (compras, devoluções, rake, caixinha ou jackpot) e por isso não pode ser excluída: o histórico financeiro e o caixa precisam continuar ligados a ela.\n\nSó dá para excluir uma mesa encerrada que não teve nenhuma movimentação (por exemplo, aberta por engano). Esta mesa continua guardada no histórico e nos relatórios.`;
+  }
+
   async function excluirMesaAgora() {
 
     // O banco confere e apaga numa transação só (sql/024).
@@ -1146,7 +1153,10 @@
 
     if (erroRpc) {
       console.error(erroRpc);
-      await mostrarAlerta(mensagemErroGravar(erroRpc, 'Erro ao excluir a mesa. Tente de novo.'));
+      // Entrou alguma movimentação no meio do caminho (outra tela).
+      await mostrarAlerta(String(erroRpc.message || '').includes('TEM_MOVIMENTACOES')
+        ? avisoMesaComMovimentacoes()
+        : mensagemErroGravar(erroRpc, 'Erro ao excluir a mesa. Tente de novo.'));
       await carregarDados();
       return;
     }
