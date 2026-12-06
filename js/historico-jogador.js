@@ -22,7 +22,6 @@
  *     repetir depois de uma queda de rede não grava de novo.
  *   - O Fechamento é feito pelo banco numa transação só
  *     (fechar_sessao_jogador), que recusa se algo mudou desde a prévia.
- *   Enquanto o sql/023 não rodar, cai no jeito antigo (sem essa proteção).
  */
 
 const HJ_MODALIDADES_COBRANCA = ['Cobrança', 'Dívida'];
@@ -45,7 +44,7 @@ const historicoJogador = {
   tipoLancamento: 'Pagamento',
   chaveLancamento: null,
   carregando: 0,
-  // { jogadorId, nome, ids, saldoAnterior, sessao, total, chave, viaBanco, desatualizado }
+  // { jogadorId, nome, ids, saldoAnterior, sessao, total, chave, desatualizado }
   fechamento: null
 };
 
@@ -231,11 +230,6 @@ function rotuloLancamento(mov) {
 
 function hjNomeTorneio(id) {
   return historicoJogador.torneios.find(t => String(t.id) === String(id))?.nome || 'Torneio';
-}
-
-// O banco ainda não tem o sql/023 (função ou coluna nova não encontrada).
-function hjFaltaSql023(error) {
-  return ['PGRST202', 'PGRST204', '42883', '42703'].includes(error?.code);
 }
 
 function hjMesmosIds(a, b) {
@@ -548,12 +542,6 @@ async function confirmarLancamentoJogador() {
 
     let { error } = await client.from('movimentacoes').insert([registro]);
 
-    // Banco sem o sql/023: grava sem a chave (jeito antigo).
-    if (error && hjFaltaSql023(error)) {
-      delete registro.chave_operacao;
-      ({ error } = await client.from('movimentacoes').insert([registro]));
-    }
-
     // Mesma chave já gravada: foi a tentativa anterior que chegou ao banco.
     if (error && error.code === '23505') error = null;
 
@@ -575,13 +563,12 @@ async function confirmarLancamentoJogador() {
 
 // ---------- fechamento ----------
 
-// Prévia pelo banco (sql/023). null = erro. 'sem-sql' = banco sem o sql/023.
+// Prévia pelo banco (sql/023). null = erro.
 async function hjPreviaDoBanco(jogadorId) {
 
   const { data, error } = await client.rpc('previa_fechamento', { p_jogador_id: jogadorId });
 
   if (error) {
-    if (hjFaltaSql023(error)) return 'sem-sql';
     console.error(error);
     return null;
   }
@@ -593,33 +580,6 @@ async function hjPreviaDoBanco(jogadorId) {
     saldoAnterior: Number(data.saldo_anterior),
     sessao: Number(data.sessao),
     total: Number(data.total)
-  };
-}
-
-// Jeito antigo (banco sem o sql/023): saldo anterior somado no navegador.
-async function hjPreviaNoNavegador(jogadorId, movs) {
-
-  let anteriores;
-
-  try {
-    anteriores = await buscarTodasPorId(() => client
-      .from('movimentacoes')
-      .select('id,tipo,valor,pago')
-      .eq('jogador_id', jogadorId)
-      .not('sessao_finalizada_em', 'is', null));
-  } catch (e) {
-    console.error(e);
-    return null;
-  }
-
-  const anteriorC = paraCentavos(calcularResultadoMovimentacoes(anteriores).resultado);
-  const sessaoC = paraCentavos(calcularResultadoMovimentacoes(movs).resultado);
-
-  return {
-    ids: movs.map(m => Number(m.id)),
-    saldoAnterior: deCentavos(anteriorC),
-    sessao: deCentavos(sessaoC),
-    total: deCentavos(anteriorC + sessaoC)
   };
 }
 
@@ -644,13 +604,7 @@ async function hjAbrirFechamento() {
   document.getElementById('btnCopiarExtratoTexto').textContent = 'Copiar extrato';
   document.getElementById('modalFechamento').classList.add('aberto');
 
-  let viaBanco = true;
-  let previa = await hjPreviaDoBanco(jogadorId);
-
-  if (previa === 'sem-sql') {
-    viaBanco = false;
-    previa = await hjPreviaNoNavegador(jogadorId, movs);
-  }
+  const previa = await hjPreviaDoBanco(jogadorId);
 
   // O modal foi fechado ou trocou de jogador enquanto carregava.
   if (abertura !== historicoJogador.abertura || !historicoJogadorAberto()) return;
@@ -676,7 +630,6 @@ async function hjAbrirFechamento() {
     sessao: previa.sessao,
     total: previa.total,
     chave: gerarChaveOperacao(),
-    viaBanco,
     desatualizado: false
   };
 
@@ -826,61 +779,6 @@ async function hjFecharViaBanco(f, agoraC) {
   return false;
 }
 
-// Jeito antigo (banco sem o sql/023): dois passos pelo navegador.
-async function hjFecharNoNavegador(f, agoraC) {
-
-  const ids = [...f.ids];
-  const jogadorDeve = paraCentavos(f.total) < 0;
-
-  if (agoraC > 0) {
-
-    // Jogador devendo: pagamento positivo (abate a dívida).
-    // Clube devendo: pagamento negativo (abate o crédito do jogador).
-    const { data, error } = await client
-      .from('movimentacoes')
-      .insert([{
-        jogador_id: f.jogadorId,
-        jogador: f.nome,
-        tipo: 'Pagamento',
-        valor: deCentavos(jogadorDeve ? agoraC : -agoraC),
-        modalidade: 'Cash',
-        pago: false,
-        observacao: jogadorDeve ? 'Recebido no fechamento' : 'Pago ao jogador no fechamento'
-      }])
-      .select('id')
-      .single();
-
-    if (error || !data) {
-      console.error(error);
-      await mostrarAlerta(erroDeRede(error)
-        ? 'Sem conexão com o servidor. Confira a lista do jogador antes de tentar de novo: o valor pode ter sido lançado.'
-        : 'Erro ao registrar o ' + (jogadorDeve ? 'recebimento' : 'pagamento') + '. Nada foi fechado; tente novamente.');
-      await recarregarHistoricoJogador();
-      return false;
-    }
-
-    ids.push(data.id);
-  }
-
-  // Hora do fechamento: a do aparelho só neste jeito antigo (o sql/023 usa a do banco).
-  const { error } = await client
-    .from('movimentacoes')
-    .update({ sessao_finalizada_em: new Date().toISOString() })
-    .in('id', ids)
-    .is('sessao_finalizada_em', null);
-
-  if (error) {
-    console.error(error);
-    await mostrarAlerta('Erro ao fechar a sessão. ' + (agoraC > 0 ? 'O valor recebido/pago já foi lançado e aparece na lista; ' : '') + 'tente o fechamento de novo.');
-    hjFecharModal('modalFechamento');
-    await recarregarHistoricoJogador();
-    if (historicoJogador.opcoes.aoMudar) historicoJogador.opcoes.aoMudar();
-    return false;
-  }
-
-  return true;
-}
-
 async function hjConfirmarFechamento() {
 
   const f = historicoJogador.fechamento;
@@ -906,7 +804,7 @@ async function hjConfirmarFechamento() {
       return;
     }
 
-    const ok = f.viaBanco ? await hjFecharViaBanco(f, agoraC) : await hjFecharNoNavegador(f, agoraC);
+    const ok = await hjFecharViaBanco(f, agoraC);
 
     if (!ok) return;
 

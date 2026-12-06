@@ -139,37 +139,15 @@
   }
 
   // Compras e devoluções de cada mesa, somadas pelo banco (visão
-  // cash_mesas_totais, sql/024). Sem a visão: soma aqui, em centavos.
+  // cash_mesas_totais, sql/024).
   async function buscarTotaisMesas() {
 
     const totais = new Map();
-
-    try {
-      const linhas = await buscarTodas(() => client
-        .from('cash_mesas_totais')
-        .select('mesa_id,compras,devolucoes')
-        .order('mesa_id', { ascending: true }));
-      linhas.forEach(l => totais.set(l.mesa_id, { compras: Number(l.compras), devolucoes: Number(l.devolucoes) }));
-      return totais;
-    } catch (erro) {
-      if (!['PGRST205', '42P01'].includes(erro?.code)) throw erro;
-    }
-
-    const movs = await buscarTodas(() => client
-      .from('movimentacoes')
-      .select('id,mesa_id,tipo,valor')
-      .not('mesa_id', 'is', null)
-      .order('id', { ascending: true }));
-
-    const centavosPorMesa = new Map();
-    movs.forEach(m => {
-      const t = centavosPorMesa.get(m.mesa_id) || { compras: 0, devolucoes: 0 };
-      if (m.tipo === 'Entrada') t.compras += paraCentavos(m.valor);
-      if (m.tipo === 'Saída') t.devolucoes += paraCentavos(m.valor);
-      centavosPorMesa.set(m.mesa_id, t);
-    });
-    centavosPorMesa.forEach((t, id) => totais.set(id, { compras: deCentavos(t.compras), devolucoes: deCentavos(t.devolucoes) }));
-
+    const linhas = await buscarTodas(() => client
+      .from('cash_mesas_totais')
+      .select('mesa_id,compras,devolucoes')
+      .order('mesa_id', { ascending: true }));
+    linhas.forEach(l => totais.set(l.mesa_id, { compras: Number(l.compras), devolucoes: Number(l.devolucoes) }));
     return totais;
   }
 

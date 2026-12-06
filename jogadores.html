@@ -781,32 +781,8 @@
   // A lista não tem CPF nem telefone: quando o termo tem 3 dígitos ou mais,
   // o banco devolve só o código de quem combina.
 
-  const cacheBuscaDigitos = new Map();   // dígitos → Set de ids
-  let buscaDigitosIndisponivel = false;
-
-  function criarBuscaDigitos(aoChegar) {
-    let espera = null;
-    return function idsPorDigitos(termo) {
-      const d = soDigitos(termo);
-      if (d.length < 3 || buscaDigitosIndisponivel) return null;
-      if (cacheBuscaDigitos.has(d)) return cacheBuscaDigitos.get(d);
-      clearTimeout(espera);
-      espera = setTimeout(async () => {
-        const { data, error } = await client.rpc('buscar_jogadores_por_digitos', { p_digitos: d });
-        if (error) {
-          console.error(error);
-          if (funcaoAusente(error)) { buscaDigitosIndisponivel = true; aoChegar(); }
-          return; // falha de rede: a próxima letra tenta de novo
-        }
-        cacheBuscaDigitos.set(d, new Set((data || []).map(r => String(r.id))));
-        aoChegar();
-      }, 300);
-      return null;
-    };
-  }
-
-  const idsBuscaLista = criarBuscaDigitos(() => renderizar());
-  const idsBuscaLancamento = criarBuscaDigitos(() => filtrarBuscaLancamento());
+  const idsBuscaLista = criarBuscaPorDigitos(() => renderizar());
+  const idsBuscaLancamento = criarBuscaPorDigitos(() => filtrarBuscaLancamento());
 
   function combinaBusca(j, termo, ids) {
     return jogadorCombinaBusca(j, termo) || (!!ids && ids.has(String(j.id)));
@@ -856,7 +832,7 @@
 
       if (jogadoresDB) {
         jogadores = jogadoresDB.sort((a, b) => a.nome.localeCompare(b.nome));
-        cacheBuscaDigitos.clear(); // CPF/telefone podem ter mudado
+        limparCacheBuscaPorDigitos(); // CPF/telefone podem ter mudado
       }
 
       montarResumosDoBanco(resumosDB);
@@ -1020,10 +996,7 @@
     if (ordenacao === 'atividade') lista.sort((a, b) => new Date(r(b).ultima || 0) - new Date(r(a).ultima || 0));
     if (ordenacao === 'jogos') lista.sort((a, b) => r(b).jogos - r(a).jogos);
 
-    const avisoDigitos = buscaDigitosIndisponivel && soDigitos(termo).length >= 3
-      ? ' (busca por CPF/telefone indisponível: rode o sql/025 no Supabase)'
-      : '';
-    document.getElementById('contagem').textContent = `${lista.length} de ${jogadores.length} jogadores${avisoDigitos}`;
+    document.getElementById('contagem').textContent = `${lista.length} de ${jogadores.length} jogadores`;
 
     if (lista.length === 0) {
       mostrarMensagemLista('Nenhum jogador encontrado.');
@@ -1647,13 +1620,17 @@
     const { data, error } = await client.rpc('buscar_jogadores_por_digitos', { p_digitos: soDigitos(cpf), p_cpf_exato: true });
     if (error) {
       console.error(error);
-      return null; // sem o sql/025 o banco não confere; segue sem a checagem
+      return null; // falha passageira: o banco recusa CPF repetido ao gravar (sql/035)
     }
     return (data || []).find(j => String(j.id) !== String(jogadorEditando?.id)) || null;
   }
 
   function mensagemErroJogador(error, padrao) {
-    if (error?.code === '23505') return 'Já existe um jogador com esse nome.';
+    if (error?.code === '23505') {
+      return /cpf/i.test(`${error.message || ''} ${error.details || ''}`)
+        ? 'Já existe um jogador com esse CPF.'
+        : 'Já existe um jogador com esse nome.';
+    }
     return mensagemErroBanco(error, padrao);
   }
 
@@ -1914,26 +1891,6 @@
     return c;
   }
 
-  // Banco sem o sql/025: grava direto na tabela, com a chave do sql/023.
-  async function lancarSemFuncao({ jogador, centavos, debito, observacao }) {
-    const agora = new Date().toISOString();
-    let { error } = await client.from('movimentacoes').insert([{
-      jogador_id: jogador.id,
-      jogador: jogador.nome,
-      tipo: 'Pagamento',
-      valor: deCentavos(debito ? -centavos : centavos),
-      modalidade: debito ? 'Cobrança' : 'Cash',
-      pago: false,
-      data: agora,
-      sessao_finalizada_em: agora,
-      observacao: observacao || null,
-      chave_operacao: lancChave
-    }]);
-    // Mesma chave já gravada: foi a tentativa anterior que chegou ao banco.
-    if (error && error.code === '23505' && /chave_operacao/.test(error.message || '')) error = null;
-    return error;
-  }
-
   async function confirmarLancamento() {
 
     const btn = document.getElementById('btnConfirmarLancamento');
@@ -1978,15 +1935,13 @@
         return;
       }
 
-      let { error } = await client.rpc('lancar_ajuste_jogador', {
+      const { error } = await client.rpc('lancar_ajuste_jogador', {
         p_jogador_id: jogador.id,
         p_valor: deCentavos(centavos),
         p_debito: debito,
         p_observacao: observacao || null,
         p_chave: lancChave
       });
-
-      if (error && funcaoAusente(error)) error = await lancarSemFuncao({ jogador, centavos, debito, observacao });
 
       if (error) {
         console.error(error);
