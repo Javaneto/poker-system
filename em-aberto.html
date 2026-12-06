@@ -16,21 +16,22 @@
   <link rel="stylesheet" href="styles.css">
 
   <style>
-    .ea-kpis {
+    /* Mesmo visual da página Jogadores (cartões de resumo, chips, avatar). */
+    .kpis {
       display: grid;
-      grid-template-columns: repeat(3, minmax(0, 1fr));
+      grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
       gap: 12px;
       margin-bottom: 18px;
     }
 
-    .ea-kpi {
+    .kpi {
       background: var(--superficie);
       border: 1px solid var(--borda);
       border-radius: 14px;
-      padding: 14px 16px;
+      padding: 16px;
     }
 
-    .ea-kpi-rotulo {
+    .kpi-rotulo {
       font-size: 12px;
       color: var(--apagado);
       font-weight: 700;
@@ -38,25 +39,175 @@
       letter-spacing: 0.03em;
     }
 
-    .ea-kpi-valor {
+    .kpi-valor {
       font-size: 22px;
       font-weight: 800;
       margin-top: 4px;
     }
+
+    .kpi-sub {
+      font-size: 12px;
+      color: var(--apagado-2);
+    }
+
+    .lista-cabecalho {
+      display: flex;
+      align-items: baseline;
+      gap: 10px;
+      margin-bottom: 12px;
+    }
+
+    .lista-cabecalho h2 { margin: 0; }
+
+    #contagem {
+      color: var(--apagado);
+      font-size: 13px;
+    }
+
+    .chips-grupo {
+      display: flex;
+      gap: 6px;
+      flex-wrap: wrap;
+      flex: 1 1 0;
+      min-width: 0;
+    }
+
+    .chip {
+      background: var(--superficie);
+      color: var(--texto-2);
+      border: 1px solid var(--borda-forte);
+      box-shadow: none;
+      min-height: 32px;
+      padding: 5px 11px;
+      font-size: 13px;
+      border-radius: 999px;
+      white-space: nowrap;
+    }
+
+    .chip:hover { transform: none; box-shadow: none; color: var(--texto); }
+
+    .chip.ativo {
+      background: var(--ativo-fundo);
+      color: var(--ativo-texto);
+      border-color: transparent;
+    }
+
+    .linha-filtros {
+      display: flex;
+      gap: 12px;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      margin-bottom: 12px;
+    }
+
+    .filtros-direita {
+      display: flex;
+      gap: 8px;
+      align-items: center;
+      flex: 0 0 auto;
+    }
+
+    .filtros-direita .pesquisa-wrapper,
+    .filtros-direita input,
+    .filtros-direita select {
+      margin-bottom: 0;
+    }
+
+    .filtros-direita .pesquisa-wrapper { width: 200px; }
+    .filtros-direita .pesquisa-wrapper::before { top: 50%; }
+    .filtros-direita select { width: 160px; }
+
+    .avatar {
+      width: 34px;
+      height: 34px;
+      border-radius: 50%;
+      background: var(--tint-indigo);
+      color: var(--tx-indigo);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-weight: 800;
+      font-size: 14px;
+      flex: 0 0 auto;
+    }
+
+    .nome-com-avatar {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-width: 0;
+    }
+
+    .apelido {
+      color: var(--apagado-2);
+      font-size: 12px;
+    }
+
+    .linha-jogador { cursor: pointer; }
+
+    .ea-tabela td { vertical-align: middle; }
 
     .ea-tabela td.col-num,
     .ea-tabela th.col-num { text-align: right; white-space: nowrap; }
 
     .ea-tabela th:first-child { width: 34%; }
 
-    .linha-desfazer-valor strong { white-space: nowrap; }
-
     .ea-zero { color: var(--apagado-2); }
 
-    @media (max-width: 767px) {
-      .ea-kpis { grid-template-columns: 1fr 1fr; }
-      .ea-kpis .ea-kpi:first-child { grid-column: 1 / -1; }
-      .ea-kpi-valor { font-size: 19px; }
+    .card-jogador-mobile {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+      padding: 12px 0;
+      border-bottom: 1px solid var(--borda);
+      cursor: pointer;
+    }
+
+    .card-jogador-mobile:last-child { border-bottom: none; }
+
+    .card-jogador-mobile .info {
+      font-size: 12px;
+      color: var(--apagado);
+      min-width: 0;
+    }
+
+    .card-jogador-mobile .info strong {
+      display: block;
+      font-size: 15px;
+      color: var(--texto);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .card-jogador-mobile .valor {
+      text-align: right;
+      font-size: 14px;
+      white-space: nowrap;
+    }
+
+    @media (max-width: 768px) {
+      .filtros-direita { flex: 1 1 100%; }
+
+      .filtros-direita .pesquisa-wrapper {
+        flex: 1 1 auto;
+        width: auto;
+        min-width: 0;
+      }
+
+      .filtros-direita select {
+        flex: 0 0 150px;
+        width: 150px;
+      }
+
+      .filtros-direita input,
+      .filtros-direita select { font-size: 16px; }
+
+      .kpis { grid-template-columns: 1fr 1fr; }
+      .kpis .kpi:first-child { grid-column: 1 / -1; }
+      .kpi-valor { font-size: 18px; }
     }
   </style>
 </head>
@@ -67,32 +218,52 @@
 
   <div class="topbar">
     <h1 style="margin:0;">Em Aberto</h1>
+
+    <button type="button" id="btnDesfazer" class="btn-historico disabled" title="Desfazer / Log" aria-label="Desfazer / Log" data-click="abrirCentralHistoricoComRecarga()"><svg class="cg-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5M12 7v5l3 2"/></svg></button>
   </div>
 
-  <div class="ea-kpis">
-    <div class="ea-kpi">
-      <div class="ea-kpi-rotulo">Jogadores em aberto</div>
-      <div class="ea-kpi-valor" id="kpiJogadores">-</div>
+  <div class="kpis">
+    <div class="kpi">
+      <div class="kpi-rotulo">Jogadores em aberto</div>
+      <div class="kpi-valor" id="kpiJogadores">-</div>
+      <div class="kpi-sub">com movimentação não finalizada</div>
     </div>
-    <div class="ea-kpi">
-      <div class="ea-kpi-rotulo">A receber</div>
-      <div class="ea-kpi-valor negativo" id="kpiReceber">-</div>
+    <div class="kpi">
+      <div class="kpi-rotulo">A receber dos jogadores</div>
+      <div class="kpi-valor negativo" id="kpiReceber">-</div>
+      <div class="kpi-sub" id="kpiReceberQtd"></div>
     </div>
-    <div class="ea-kpi">
-      <div class="ea-kpi-rotulo">A pagar</div>
-      <div class="ea-kpi-valor positivo" id="kpiPagar">-</div>
+    <div class="kpi">
+      <div class="kpi-rotulo">A pagar aos jogadores</div>
+      <div class="kpi-valor positivo" id="kpiPagar">-</div>
+      <div class="kpi-sub" id="kpiPagarQtd"></div>
     </div>
   </div>
 
   <div class="card">
-    <div class="topbar">
+    <div class="lista-cabecalho">
       <h2>Movimentações em Aberto</h2>
-
-      <button type="button" id="btnDesfazer" class="btn-historico disabled" title="Desfazer / Log" aria-label="Desfazer / Log" data-click="abrirCentralHistoricoComRecarga()"><svg class="cg-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5M12 7v5l3 2"/></svg></button>
+      <span id="contagem"></span>
     </div>
 
-    <div class="pesquisa-wrapper" style="margin-bottom:0;">
-      <input type="text" id="pesquisaAberto" placeholder="Pesquisar jogador" autocomplete="off" data-input="renderizar()">
+    <div class="linha-filtros">
+      <div class="chips-grupo" id="chipsSituacao" role="group" aria-label="Filtrar por situação">
+        <button type="button" class="chip ativo" data-filtro="todos" aria-pressed="true" data-click="definirFiltro('todos')">Todos</button>
+        <button type="button" class="chip" data-filtro="receber" aria-pressed="false" data-click="definirFiltro('receber')">A receber</button>
+        <button type="button" class="chip" data-filtro="pagar" aria-pressed="false" data-click="definirFiltro('pagar')">A pagar</button>
+      </div>
+
+      <div class="filtros-direita">
+        <div class="pesquisa-wrapper">
+          <input type="text" id="pesquisaAberto" placeholder="Buscar jogador..." title="Busca por nome ou apelido" aria-label="Buscar jogador por nome ou apelido" autocomplete="off" data-input="renderizar()">
+        </div>
+
+        <select id="ordenacao" data-change="renderizar()" aria-label="Ordenar jogadores">
+          <option value="nome">Nome A→Z</option>
+          <option value="receber">Maior a receber</option>
+          <option value="pagar">Maior a pagar</option>
+        </select>
+      </div>
     </div>
 
     <table class="relatorio-desktop ea-tabela">

@@ -5,6 +5,11 @@
   let movimentacoes = [];   // só as em aberto (sessão não finalizada)
   let carregou = false;
   let erroCarga = false;
+  let filtroSituacao = 'todos';   // todos | receber | pagar
+
+  // Apelido por código do jogador (para a busca e para mostrar abaixo do nome).
+  // Só busca no banco os códigos que ainda não tem.
+  const apelidoPorId = new Map();
 
   // Só as colunas que a lista usa (o modal do jogador busca as dele).
   const COLUNAS_EM_ABERTO = 'id,jogador,jogador_id,tipo,valor,pago,torneio_id';
@@ -18,6 +23,11 @@
 
   function textoValor(c) {
     return textoSaldo(deCentavos(c));
+  }
+
+  function iniciais(nome) {
+    const partes = String(nome || '?').trim().split(/\s+/);
+    return ((partes[0] || '?')[0] + (partes.length > 1 ? partes[partes.length - 1][0] : '')).toUpperCase();
   }
 
   // ---------- cálculo (mesma regra das outras páginas) ----------
@@ -50,6 +60,7 @@
         const torneio = g.movs.filter(m => !ehPagamento(m) && m.torneio_id);
         return {
           ...g,
+          apelido: apelidoPorId.get(String(g.jogadorId)) || '',
           temCash: cash.length > 0,
           temTorneio: torneio.length > 0,
           cash: resultadoCentavos(cash),
@@ -75,6 +86,7 @@
         .select(COLUNAS_EM_ABERTO)
         .is('sessao_finalizada_em', null)
         .order('id', { ascending: true }));
+      await carregarApelidos();
       carregou = true;
       erroCarga = false;
     } catch (erro) {
@@ -86,7 +98,35 @@
     renderizar();
   }
 
+  // Falha aqui não impede a lista: só a busca por apelido fica sem eles.
+  async function carregarApelidos() {
+    const faltam = [...new Set(movimentacoes.map(m => m.jogador_id))]
+      .filter(id => id != null && !apelidoPorId.has(String(id)));
+    try {
+      for (let i = 0; i < faltam.length; i += 200) {
+        const { data, error } = await client
+          .from('jogadores')
+          .select('id,apelido')
+          .in('id', faltam.slice(i, i + 200));
+        if (error) throw error;
+        (data || []).forEach(j => apelidoPorId.set(String(j.id), j.apelido || ''));
+      }
+    } catch (erro) {
+      console.error('Não foi possível carregar os apelidos', erro);
+    }
+  }
+
   // ---------- lista ----------
+
+  function definirFiltro(filtro) {
+    filtroSituacao = filtro;
+    document.querySelectorAll('#chipsSituacao .chip').forEach(c => {
+      const ativo = c.dataset.filtro === filtro;
+      c.classList.toggle('ativo', ativo);
+      c.setAttribute('aria-pressed', ativo ? 'true' : 'false');
+    });
+    renderizar();
+  }
 
   function mostrarMensagemLista(html) {
     document.getElementById('tabelaAbertas').innerHTML = `<tr><td colspan="5" style="color:var(--apagado);">${html}</td></tr>`;
@@ -103,24 +143,52 @@
       return;
     }
 
-    const termo = normalizarBusca(document.getElementById('pesquisaAberto').value).trim();
+    const termo = document.getElementById('pesquisaAberto').value.trim();
+    const ordenacao = document.getElementById('ordenacao').value;
     const todas = linhasPorJogador();
-    const linhas = termo ? todas.filter(l => normalizarBusca(l.nome).includes(termo)) : todas;
 
-    const receber = todas.filter(l => l.resultado < 0).reduce((s, l) => s - l.resultado, 0);
-    const pagar = todas.filter(l => l.resultado > 0).reduce((s, l) => s + l.resultado, 0);
+    const devendo = todas.filter(l => l.resultado < 0);
+    const credito = todas.filter(l => l.resultado > 0);
+    const receber = devendo.reduce((s, l) => s - l.resultado, 0);
+    const pagar = credito.reduce((s, l) => s + l.resultado, 0);
+    const plural = (n, um, varios) => `${n} ${n === 1 ? um : varios}`;
 
     document.getElementById('kpiJogadores').textContent = todas.length;
     document.getElementById('kpiReceber').textContent = formatarMoeda(deCentavos(receber));
+    document.getElementById('kpiReceberQtd').textContent = plural(devendo.length, 'jogador devendo', 'jogadores devendo');
     document.getElementById('kpiPagar').textContent = formatarMoeda(deCentavos(pagar));
+    document.getElementById('kpiPagarQtd').textContent = plural(credito.length, 'jogador com crédito', 'jogadores com crédito');
+
+    // Busca por nome ou apelido, sem diferença de acentos (js/comum.js).
+    const linhas = todas.filter(l => {
+      if (filtroSituacao === 'receber' && !(l.resultado < 0)) return false;
+      if (filtroSituacao === 'pagar' && !(l.resultado > 0)) return false;
+      return jogadorCombinaBusca(l, termo);
+    });
+
+    if (ordenacao === 'receber') linhas.sort((a, b) => a.resultado - b.resultado);
+    else if (ordenacao === 'pagar') linhas.sort((a, b) => b.resultado - a.resultado);
+    else if (termo) linhas.sort((a, b) => compararBuscaJogador(a, b, termo));
+
+    document.getElementById('contagem').textContent = `${linhas.length} de ${plural(todas.length, 'jogador', 'jogadores')}`;
 
     if (linhas.length === 0) {
-      mostrarMensagemLista(termo ? 'Nenhum jogador encontrado.' : 'Nenhuma movimentação em aberto.');
+      mostrarMensagemLista(todas.length ? 'Nenhum jogador encontrado.' : 'Nenhuma movimentação em aberto.');
     } else {
 
+      const atributos = l => `data-id="${escapeHtml(l.jogadorId)}" data-nome="${escapeHtml(l.nome)}"`;
+
       document.getElementById('tabelaAbertas').innerHTML = linhas.map(l => `
-        <tr>
-          <td class="jogador-clicavel" data-id="${escapeHtml(l.jogadorId)}" data-nome="${escapeHtml(l.nome)}">${escapeHtml(l.nome)}</td>
+        <tr class="linha-jogador" ${atributos(l)}>
+          <td>
+            <div class="nome-com-avatar">
+              <span class="avatar">${escapeHtml(iniciais(l.nome))}</span>
+              <div>
+                <span class="jogador-clicavel">${escapeHtml(l.nome)}</span>
+                ${l.apelido ? `<br><span class="apelido">${escapeHtml(l.apelido)}</span>` : ''}
+              </div>
+            </div>
+          </td>
           <td class="col-num">${htmlValor(l.cash, { zeroComTraco: true })}</td>
           <td class="col-num">${htmlValor(l.torneio, { zeroComTraco: true })}</td>
           <td class="col-num">${htmlValor(l.pago, { zeroComTraco: true })}</td>
@@ -130,18 +198,20 @@
 
       document.getElementById('tabelaAbertasMobile').innerHTML = linhas.map(l => {
         const partes = [];
+        if (l.apelido) partes.push(escapeHtml(l.apelido));
         if (l.temCash) partes.push(`Cash ${textoValor(l.cash)}`);
         if (l.temTorneio) partes.push(`Torneio ${textoValor(l.torneio)}`);
         if (l.pago !== 0) partes.push(`Lançado ${textoValor(l.pago)}`);
         return `
-          <div class="linha-desfazer">
-            <div class="linha-desfazer-info">
-              <strong class="jogador-clicavel" data-id="${escapeHtml(l.jogadorId)}" data-nome="${escapeHtml(l.nome)}">${escapeHtml(l.nome)}</strong>
-              ${partes.join(' · ')}
+          <div class="card-jogador-mobile" ${atributos(l)}>
+            <div class="nome-com-avatar">
+              <span class="avatar">${escapeHtml(iniciais(l.nome))}</span>
+              <div class="info">
+                <strong>${escapeHtml(l.nome)}</strong>
+                ${partes.join(' · ')}
+              </div>
             </div>
-            <div class="linha-desfazer-valor">
-              <strong>${htmlValor(l.resultado)}</strong>
-            </div>
+            <div class="valor"><strong>${htmlValor(l.resultado)}</strong></div>
           </div>
         `;
       }).join('');
@@ -157,7 +227,7 @@
       carregarDados();
       return;
     }
-    const el = e.target.closest('.jogador-clicavel');
+    const el = e.target.closest('[data-id]');
     if (!el) return;
     abrirHistoricoJogador(el.dataset.nome, {
       jogadorId: Number(el.dataset.id),
