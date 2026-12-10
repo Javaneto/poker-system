@@ -2235,6 +2235,11 @@ body.mnu-gaveta .mini-relogio {
 
   /* ---- Cabeçalhos, filtros e listas de cards ---- */
   .pagina-cabecalho { align-items: center; margin-bottom: 14px; }
+  /* Botão secundário do cabeçalho vira só ícone; com três ações (Torneios),
+     elas descem para a linha de baixo quando não cabem ao lado do título. */
+  .rotulo-some-celular { display: none; }
+  .btn-com-icone:has(> .rotulo-some-celular) { padding: 0 12px; }
+  .pagina-cabecalho:has(.rotulo-some-celular) { flex-wrap: wrap; }
   .topbar h1 { font-size: 19px; }
   .torneios-filtros { margin-bottom: 14px; }
 

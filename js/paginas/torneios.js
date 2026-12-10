@@ -62,6 +62,7 @@
     adminLiberado = true;
 
     document.getElementById('btnNovoTorneio').classList.remove('disabled');
+    document.getElementById('btnEstruturasTorneio').classList.remove('disabled');
 
     return true;
   }
