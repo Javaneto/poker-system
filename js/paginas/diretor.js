@@ -766,7 +766,7 @@
 
     if (realtimeTorneio) realtimeTorneio.parar();
 
-    // configuracoes: troca do torneio atual. jogadores e estruturas: listas da tela.
+    // configuracoes: tipos de registro e padrões. jogadores e estruturas: listas da tela.
     const tabelas = ['configuracoes', 'jogadores', 'estruturas_blinds', 'premiacao_estruturas'];
 
     if (chave !== 'nenhum') {
@@ -794,6 +794,22 @@
   let cargaCompletaPedida = true;
   let tabelasMudadasRealtime = null;
   let idTorneioCarregado; // torneio cujos dados estão na tela
+
+  // Torneio desta tela, vindo do endereço (diretor.html?id=…), como a mesa do
+  // Cash Game. Sem id no endereço, abre o torneio atual e passa a ficar preso
+  // a ele: trocar o torneio atual em outro aparelho não muda esta tela.
+  let idTorneioDaTela = (() => {
+    const id = new URLSearchParams(window.location.search).get('id');
+    return id && /^\d+$/.test(id) ? id : null;
+  })();
+
+  function fixarTorneioDaTela(id) {
+    if (idTorneioDaTela !== null || id === null || id === undefined) return;
+    idTorneioDaTela = String(id);
+    const url = new URL(window.location.href);
+    url.searchParams.set('id', idTorneioDaTela);
+    history.replaceState(null, '', url.pathname + url.search + url.hash);
+  }
   let ultimaCargaOk = false; // a última carga terminou sem erro (o Encerrar confere)
 
   // Uma carga por vez; se pedirem outra durante a carga, roda de novo no fim
@@ -883,7 +899,7 @@
         .eq('id', 1)
         .maybeSingle());
 
-      const torneioAtualId = configuracaoDB?.torneio_atual_id || null;
+      const torneioAtualId = idTorneioDaTela ?? (configuracaoDB?.torneio_atual_id || null);
       const trocouTorneio = String(torneioAtualId) !== String(idTorneioCarregado);
 
       // O relógio muda a tabela torneios várias vezes por nível: isso não
@@ -928,6 +944,7 @@
       valoresTorneio = valoresDB || [];
       movimentacoesTorneio = movimentacoesDB || [];
       idTorneioCarregado = torneioAtualId;
+      fixarTorneioDaTela(torneioAtualId);
 
       if (mudou('torneio_resultados') || trocouTorneio) await carregarResultadosTorneio();
       await carregarAjustesPremiacao();
@@ -2924,7 +2941,7 @@
 
     if (!hash) return;
 
-    history.replaceState(null, '', window.location.pathname);
+    history.replaceState(null, '', window.location.pathname + window.location.search);
 
     if (hash === 'config' && adminLiberado) {
       abrirModalEstruturas();
@@ -2944,16 +2961,21 @@
     // O "ao vivo" já assina as linhas do torneio atual e faz uma carga
     // completa ao conectar. A primeira carga da tela usa essa (espera a
     // conexão até 3 s) em vez de buscar tudo duas vezes.
-    const { data: configuracao, error } = await client
-      .from('configuracoes')
-      .select('torneio_atual_id')
-      .eq('id', 1)
-      .maybeSingle();
+    let idInicial = idTorneioDaTela;
 
-    if (error) console.error('Erro ao ler o torneio atual:', error);
+    if (idInicial === null) {
+      const { data: configuracao, error } = await client
+        .from('configuracoes')
+        .select('torneio_atual_id')
+        .eq('id', 1)
+        .maybeSingle();
+
+      if (error) console.error('Erro ao ler o torneio atual:', error);
+      idInicial = configuracao?.torneio_atual_id ?? null;
+    }
 
     const conectou = await Promise.race([
-      assinarRealtimeTorneio(configuracao?.torneio_atual_id ?? null).primeiraCarga,
+      assinarRealtimeTorneio(idInicial).primeiraCarga,
       new Promise(resolve => setTimeout(() => resolve(false), 3000))
     ]);
     if (!conectou) await carregarDados();

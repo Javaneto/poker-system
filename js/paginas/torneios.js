@@ -298,18 +298,23 @@
       rodape.appendChild(btnExcluir);
     }
 
-    // O card inteiro é o botão (como no Cash Game): atual → abre no Diretor; outro → seleciona.
+    // O card inteiro é o botão (como no Cash Game): abre o torneio no Diretor
+    // pelo endereço (diretor.html?id=…). Um torneio aberto que ainda não é o
+    // atual vira o atual antes (a TV no automático acompanha); um encerrado
+    // só é consultado e não mexe no torneio atual.
     const acao = document.createElement('span');
     acao.className = 'cg-mesa-acao torneio-card-acao';
     acao.textContent = 'Abrir torneio ›';
     rodape.appendChild(acao);
 
+    const abreDireto = ehAtual || estaEncerrado;
+
     const executar = () => {
-      if (ehAtual) window.location.href = 'diretor.html';
+      if (abreDireto) window.location.href = urlDiretor(torneio.id);
       else selecionarTorneio(torneio.id);
     };
 
-    div.setAttribute('role', ehAtual ? 'link' : 'button');
+    div.setAttribute('role', abreDireto ? 'link' : 'button');
     div.setAttribute('aria-label', `${torneio.nome}: abrir torneio`);
     div.tabIndex = 0;
     div.onclick = executar;
@@ -342,7 +347,11 @@
       return;
     }
 
-    window.location.href = 'diretor.html';
+    window.location.href = urlDiretor(torneioId);
+  }
+
+  function urlDiretor(torneioId) {
+    return `diretor.html?id=${encodeURIComponent(torneioId)}`;
   }
 
   async function excluirTorneio(torneioId, nomeTorneio) {
@@ -763,7 +772,7 @@
         return;
       }
 
-      window.location.href = 'diretor.html';
+      window.location.href = urlDiretor(data.torneio_id);
 
     } finally {
       travarCriacao(false);
@@ -806,7 +815,7 @@
       }
     }
 
-    location.replace('diretor.html');
+    location.replace(urlDiretor(ativos[0].id));
     return true;
   }
 
