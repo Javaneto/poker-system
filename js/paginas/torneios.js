@@ -4,9 +4,10 @@
   // do banco e dinheiro em centavos vêm do js/comum.js. O ESC é tratado pelo
   // js/menu.js (fecha o modal de cima).
 
+  // Free primeiro (acima do Buy-in) nas listas de tipos.
   const TIPOS_REGISTRO_FIXOS = [
-    { chave: 'buy-in', nome: 'Buy-in' },
     { chave: 'free', nome: 'Buy-in Free' },
+    { chave: 'buy-in', nome: 'Buy-in' },
     { chave: 'rebuy', nome: 'Rebuy' },
     { chave: 'duplo', nome: 'Duplo' },
     { chave: 'triplo', nome: 'Triplo' },
