@@ -107,7 +107,8 @@
   document.addEventListener('webkitfullscreenchange', aoMudarTelaCheia);
 
   document.addEventListener('keydown', e => {
-    if ((e.key === 'f' || e.key === 'F') && !e.ctrlKey && !e.metaKey && !/INPUT|TEXTAREA|SELECT/.test(e.target.tagName)) {
+    const seletorAberto = document.getElementById('tvSeletor').classList.contains('aberto');
+    if ((e.key === 'f' || e.key === 'F') && !e.ctrlKey && !e.metaKey && !seletorAberto && !/INPUT|TEXTAREA|SELECT/.test(e.target.tagName)) {
       alternarTelaCheiaTV();
     }
     if (e.key === 'Escape' && document.body.classList.contains('tela-cheia') && !document.fullscreenElement) {
@@ -125,6 +126,167 @@
     clearTimeout(timerCursorTV);
     timerCursorTV = setTimeout(() => document.body.classList.add('cursor-oculto'), 3000);
   });
+
+  // ---- Torneio desta tela: automático ou fixo ----
+  // Automático: mostra o torneio aberto no Diretor (troca quando ele troca).
+  // Fixo: mostra sempre o torneio escolhido aqui, salvo neste aparelho.
+
+  const CHAVE_TORNEIO_FIXO = 'rpgPokerTvTorneioFixo';
+
+  function lerTorneioFixo() {
+    try {
+      const valor = localStorage.getItem(CHAVE_TORNEIO_FIXO);
+      return valor ? valor : null;
+    } catch (e) {
+      return null; // navegador sem storage: fica no automático
+    }
+  }
+
+  function gravarTorneioFixo(id) {
+    try {
+      if (id === null) localStorage.removeItem(CHAVE_TORNEIO_FIXO);
+      else localStorage.setItem(CHAVE_TORNEIO_FIXO, String(id));
+    } catch (e) {
+      // Navegador sem storage: o botão continua mostrando "Automático".
+      console.error('Não foi possível salvar o torneio desta tela:', e);
+    }
+    atualizarBotaoTorneio();
+  }
+
+  function atualizarBotaoTorneio() {
+    const fixo = lerTorneioFixo() !== null;
+    const botao = document.getElementById('btnTorneioTV');
+    botao.dataset.fixo = fixo ? '1' : '0';
+    document.getElementById('btnTorneioTVTexto').textContent = fixo ? 'Fixo' : 'Automático';
+    botao.title = fixo
+      ? 'Torneio fixo nesta tela. Clique para trocar.'
+      : 'Mostrando o torneio aberto no Diretor. Clique para fixar um torneio.';
+  }
+
+  function criarOpcaoTorneio({ titulo, detalhe, escolhida, aoEscolher }) {
+
+    const botao = document.createElement('button');
+    botao.type = 'button';
+    botao.className = 'tv-opcao' + (escolhida ? ' escolhida' : '');
+    if (escolhida) botao.setAttribute('aria-current', 'true');
+
+    const nome = document.createElement('span');
+    nome.textContent = titulo;
+    botao.append(nome);
+
+    if (detalhe) {
+      const sub = document.createElement('span');
+      sub.className = 'tv-opcao-detalhe';
+      sub.textContent = detalhe;
+      botao.append(sub);
+    }
+
+    botao.addEventListener('click', aoEscolher);
+    return botao;
+  }
+
+  function avisoSeletor(texto) {
+    const aviso = document.createElement('div');
+    aviso.className = 'tv-seletor-aviso';
+    aviso.textContent = texto;
+    return aviso;
+  }
+
+  function grupoSeletor(texto) {
+    const grupo = document.createElement('div');
+    grupo.className = 'tv-seletor-grupo';
+    grupo.textContent = texto;
+    return grupo;
+  }
+
+  function formatarDataCurta(valor) {
+    if (!valor) return '';
+    return new Date(valor).toLocaleDateString('pt-BR', { timeZone: FUSO_CLUBE, day: '2-digit', month: '2-digit', year: 'numeric' });
+  }
+
+  let cargaSeletor = 0;
+
+  async function abrirSeletorTorneio() {
+
+    const lista = document.getElementById('tvSeletorLista');
+    const carga = ++cargaSeletor;
+
+    lista.textContent = '';
+    lista.append(avisoSeletor('Carregando torneios...'));
+    document.getElementById('tvSeletor').classList.add('aberto');
+
+    let torneios;
+
+    try {
+      // Os abertos e os 10 últimos encerrados (status vazio = aberto).
+      const [abertos, encerrados] = await Promise.all([
+        client.from('torneios').select('id,nome,status,criado_em')
+          .or('status.is.null,status.neq.encerrado')
+          .order('criado_em', { ascending: false }),
+        client.from('torneios').select('id,nome,status,criado_em')
+          .eq('status', 'encerrado')
+          .order('criado_em', { ascending: false })
+          .limit(10)
+      ]);
+      if (abertos.error || encerrados.error) throw abertos.error || encerrados.error;
+      torneios = { abertos: abertos.data || [], encerrados: encerrados.data || [] };
+    } catch (erro) {
+      console.error('Erro ao listar os torneios:', erro);
+      if (carga !== cargaSeletor) return;
+      lista.textContent = '';
+      lista.append(avisoSeletor('Não foi possível carregar os torneios. Feche e tente de novo.'));
+      return;
+    }
+
+    if (carga !== cargaSeletor) return; // fecharam e abriram de novo
+
+    const fixo = lerTorneioFixo();
+
+    lista.textContent = '';
+    lista.append(criarOpcaoTorneio({
+      titulo: 'Automático',
+      detalhe: 'Segue o torneio aberto no Diretor',
+      escolhida: fixo === null,
+      aoEscolher: () => escolherTorneio(null)
+    }));
+
+    const opcao = t => criarOpcaoTorneio({
+      titulo: t.nome || `Torneio ${t.id}`,
+      detalhe: [t.status === 'encerrado' ? 'Encerrado' : 'Em aberto', formatarDataCurta(t.criado_em)].filter(Boolean).join(' · '),
+      escolhida: fixo !== null && String(t.id) === fixo,
+      aoEscolher: () => escolherTorneio(t.id)
+    });
+
+    lista.append(grupoSeletor('Torneios em aberto'));
+    if (torneios.abertos.length === 0) lista.append(avisoSeletor('Nenhum torneio em aberto.'));
+    else lista.append(...torneios.abertos.map(opcao));
+
+    if (torneios.encerrados.length > 0) {
+      lista.append(grupoSeletor('Encerrados recentes'));
+      lista.append(...torneios.encerrados.map(opcao));
+    }
+
+    lista.querySelector('.tv-opcao.escolhida')?.focus();
+  }
+
+  function fecharSeletorTorneio() {
+    cargaSeletor += 1;
+    document.getElementById('tvSeletor').classList.remove('aberto');
+  }
+
+  function escolherTorneio(id) {
+    fecharSeletorTorneio();
+    if (String(id) === String(lerTorneioFixo())) return;
+    gravarTorneioFixo(id);
+    pedirCarga().catch(() => {}); // erro: pedirCarga já tenta de novo sozinha
+  }
+
+  document.getElementById('btnTorneioTV').addEventListener('click', abrirSeletorTorneio);
+  document.getElementById('btnFecharSeletorTV').addEventListener('click', fecharSeletorTorneio);
+  document.getElementById('tvSeletor').addEventListener('click', e => {
+    if (e.target.id === 'tvSeletor') fecharSeletorTorneio(); // tocou fora da caixa
+  });
+  atualizarBotaoTorneio();
 
   // ---- Formatação ----
 
@@ -172,7 +334,13 @@
   // Busca tudo primeiro e só então troca o que está na tela: se uma consulta
   // falha, a tela continua inteira com os dados anteriores.
 
-  async function carregarDados(tabelas) {
+  // Qual torneio mostrar: o fixo desta tela ou, no automático, o que está
+  // aberto no Diretor (configuracoes.torneio_atual_id).
+  async function idTorneioDaTela() {
+
+    const fixo = lerTorneioFixo();
+
+    if (fixo !== null) return fixo;
 
     const { data: configuracaoDB, error: erroConfig } = await client
       .from('configuracoes')
@@ -182,7 +350,13 @@
 
     if (erroConfig) throw erroConfig;
 
-    const torneioId = configuracaoDB?.torneio_atual_id ?? null;
+    return configuracaoDB?.torneio_atual_id ?? null;
+  }
+
+  async function carregarDados(tabelas) {
+
+    const torneioFixo = lerTorneioFixo();
+    const torneioId = await idTorneioDaTela();
 
     if (torneioId === null) {
       aplicarSemTorneio();
@@ -202,6 +376,11 @@
     if (erroTorneio) throw erroTorneio;
 
     if (!torneioDB) {
+      if (torneioFixo !== null) {
+        // O torneio fixo foi excluído: a tela volta para o automático.
+        gravarTorneioFixo(null);
+        return carregarDados();
+      }
       // O torneio atual foi excluído.
       aplicarSemTorneio();
       return;
@@ -379,7 +558,8 @@
     const id = torneioAtual?.id ?? null;
     const idBlinds = torneioAtual?.estrutura_blinds_id ?? null;
     const idPremiacao = torneioAtual?.premiacao_estrutura_id ?? null;
-    const chave = id === null ? 'nenhum' : `${id}:${idBlinds}:${idPremiacao}`;
+    const fixo = lerTorneioFixo() !== null;
+    const chave = (fixo ? 'fixo:' : 'auto:') + (id === null ? 'nenhum' : `${id}:${idBlinds}:${idPremiacao}`);
 
     if (chave === chaveAssinatura) return;
 
@@ -387,8 +567,9 @@
 
     if (realtimeTv) realtimeTv.parar();
 
-    // configuracoes: troca do torneio atual.
-    const tabelas = ['configuracoes'];
+    // configuracoes: troca do torneio atual no Diretor (só no automático;
+    // com torneio fixo, a troca no Diretor não muda esta tela).
+    const tabelas = fixo ? [] : ['configuracoes'];
 
     if (id !== null) {
       tabelas.push(
