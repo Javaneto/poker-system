@@ -471,22 +471,16 @@
       }
 
       .dir-painel h2 {
-        text-align: left;
         margin-bottom: 10px;
       }
 
-      .dir-painel-vazio {
-        text-align: left;
-      }
-
-      .dir-painel .grid-tiles-2col {
-        grid-template-columns: repeat(4, minmax(0, 1fr));
-        gap: 8px;
-      }
-
-      /* Mesmo tamanho dos outros painéis: 4 por linha */
+      /* Todos os painéis com 3 botões por linha, centralizados no card.
+         No Torneio fica igual ao computador: Relatório embaixo de Configurar. */
+      .dir-painel .grid-tiles-2col,
       .dir-painel .grid-tiles-3col {
-        grid-template-columns: repeat(4, minmax(0, 1fr));
+        grid-template-columns: repeat(3, minmax(0, 92px));
+        gap: 10px;
+        justify-content: center;
       }
 
       /* Registrar Pagamento vem antes do Torneio no celular */
