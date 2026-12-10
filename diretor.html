@@ -966,7 +966,12 @@
     <label class="rotulo-campo" for="apAjusteObs">Observação *</label>
     <input type="text" id="apAjusteObs" maxlength="200" placeholder="Ex: patrocínio, bônus, correção...">
 
-    <label id="apProximaPosicaoLinha" class="ap-check">
+    <label id="apDoRakeLinha" class="ap-check">
+      <input type="checkbox" id="apDoRake" data-change="atualizarPreviaAjustePremio()">
+      <span id="apDoRakeTexto">Descontar do rake do torneio</span>
+    </label>
+
+    <label id="apProximaPosicaoLinha" class="ap-check oculto">
       <input type="checkbox" id="apProximaPosicao" data-change="atualizarPreviaAjustePremio()">
       <span id="apProximaPosicaoTexto">Premiar a próxima posição com este valor</span>
     </label>

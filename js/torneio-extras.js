@@ -87,13 +87,25 @@ function moedaCentavos(centavos) {
   return formatarMoeda(deCentavos(centavos));
 }
 
+// Rake que a casa passou para o prêmio (Ajustar prêmio > Descontar do rake).
+function rakeParaPremioCent() {
+  return (typeof ajustesPremiacaoTorneio === 'undefined' ? [] : ajustesPremiacaoTorneio)
+    .filter(a => a.do_rake)
+    .reduce((soma, a) => soma + paraCentavos(a.valor), 0);
+}
+
+// Rake das entradas menos o que foi para o prêmio.
+function rakeDisponivelCent() {
+  return calcularTotaisTorneio(movimentacoesTorneio).rake - rakeParaPremioCent();
+}
+
 function atualizarRakeAcumulado() {
 
   const el = document.getElementById('statRakeAcumulado');
 
   if (!el || !torneioAtual) return;
 
-  el.textContent = moedaCentavos(calcularTotaisTorneio(movimentacoesTorneio).rake);
+  el.textContent = moedaCentavos(rakeDisponivelCent());
 }
 
 // ---------------------------------------------------------------------------
@@ -129,7 +141,9 @@ function renderizarRelatorioTorneio() {
   const ajuste = paraCentavos(torneioAtual.ajuste_premiacao);
   const premioTotal = tsPremioTotalCent(movimentacoesTorneio, torneioAtual);
   const jogadores = tsJogadoresRegistrados(movimentacoesTorneio).length;
-  const pctRake = tot.arrecadado > 0 ? (tot.rake / tot.arrecadado * 100) : 0;
+  const rakePremio = rakeParaPremioCent();
+  const rakeLiquido = tot.rake - rakePremio;
+  const pctRake = tot.arrecadado > 0 ? (rakeLiquido / tot.arrecadado * 100) : 0;
   const somaPartes = tot.rake + tot.prize + tot.bounty;
 
   document.getElementById('relTitulo').textContent = `Relatório — ${torneioAtual.nome}`;
@@ -167,13 +181,13 @@ function renderizarRelatorioTorneio() {
 
     <div class="rel-kpis">
       <div class="rel-kpi"><span>Arrecadado</span><strong>${moedaCentavos(tot.arrecadado)}</strong></div>
-      <div class="rel-kpi rel-kpi-destaque"><span>Rake acumulado</span><strong>${moedaCentavos(tot.rake)}</strong><em>${pctRake.toLocaleString('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 })}% do arrecadado</em></div>
+      <div class="rel-kpi rel-kpi-destaque"><span>Rake acumulado</span><strong>${moedaCentavos(rakeLiquido)}</strong><em>${pctRake.toLocaleString('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 })}% do arrecadado${rakePremio ? ` · ${moedaCentavos(rakePremio)} do rake foi para o prêmio` : ''}</em></div>
       <div class="rel-kpi"><span>Prêmio total</span><strong>${moedaCentavos(premioTotal)}</strong>${ajuste ? `<em>inclui ajuste de ${moedaCentavos(ajuste)}</em>` : ''}</div>
       <div class="rel-kpi"><span>Bounty arrecadado</span><strong>${moedaCentavos(tot.bounty)}</strong><em>acerto manual do clube</em></div>
       <div class="rel-kpi"><span>Jogadores</span><strong>${jogadores}</strong></div>
       <div class="rel-kpi"><span>Entradas / Add-ons</span><strong>${tot.qtdEntradas} / ${tot.qtdAddons}</strong></div>
       <div class="rel-kpi"><span>Não pago (em aberto)</span><strong class="${tot.naoPago > 0 ? 'negativo' : ''}">${moedaCentavos(tot.naoPago)}</strong></div>
-      <div class="rel-kpi"><span>Conferência</span><strong style="font-size:13px;">${moedaCentavos(tot.rake)} + ${moedaCentavos(tot.prize)} + ${moedaCentavos(tot.bounty)} = ${moedaCentavos(somaPartes)}</strong><em>${somaPartes === tot.arrecadado ? 'bate com o arrecadado ✓' : 'diferente do arrecadado'}</em></div>
+      <div class="rel-kpi"><span>Conferência${rakePremio ? ' (rake das entradas)' : ''}</span><strong style="font-size:13px;">${moedaCentavos(tot.rake)} + ${moedaCentavos(tot.prize)} + ${moedaCentavos(tot.bounty)} = ${moedaCentavos(somaPartes)}</strong><em>${somaPartes === tot.arrecadado ? 'bate com o arrecadado ✓' : 'diferente do arrecadado'}</em></div>
     </div>
 
     <h3>Por tipo de entrada</h3>
