@@ -1498,10 +1498,14 @@
 
   function variantesRegistro() {
 
+    // Free primeiro: é a opção mais usada no registro.
+    const ehFree = v => v.tipo === 'Free' || v.tipo === 'Buy-in Free';
+
     return valoresTorneio
       .filter(v => VALORES_REGISTRO.includes(v.tipo))
+      .sort((a, b) => Number(ehFree(b)) - Number(ehFree(a)))
       .map(v => {
-        if (v.tipo === 'Buy-in' || v.tipo === 'Free' || v.tipo === 'Buy-in Free') return { ...v };
+        if (v.tipo === 'Buy-in' || ehFree(v)) return { ...v };
         return { ...v, tipo: `Buy-in ${v.tipo}` };
       });
   }
@@ -1985,27 +1989,15 @@
       return;
     }
 
-    if (tipoFixo.chave === 'free') {
-
-      // Buy-in Free pode ter valor zero: a ativação é pela caixa "Ativo",
-      // não pelo valor preenchido.
-      div.innerHTML = `
-        <span class="tipo-nome-fixo">${escapeHtml(tipoFixo.nome)}</span>
-        <label style="display:flex;align-items:center;gap:6px;white-space:nowrap;">
-          <input type="checkbox" class="tipo-ativo" style="width:auto;margin:0;" ${ativo ? 'checked' : ''}> Ativo
-        </label>
-        <input type="number" class="tipo-total" placeholder="Valor (pode ser 0)" min="0" value="${total || ''}">
-        <input type="number" class="tipo-rake" placeholder="Rake" min="0" value="${rake || ''}">
-        <input type="number" class="tipo-fichas" placeholder="Fichas" title="Montante de fichas desta entrada" min="0" step="1" inputmode="numeric" value="${fichas || ''}">
-      `;
-
-      document.getElementById(containerId).appendChild(div);
-      return;
-    }
+    // Buy-in Free: em branco = desativado; qualquer valor, inclusive 0, ativa
+    // (entrada grátis). Nos outros tipos, vazio ou 0 desativa.
+    const ehFree = tipoFixo.chave === 'free';
+    const valorTotal = ehFree ? (ativo ? total : '') : total;
+    const dicaTotal = ehFree ? 'Em branco = desativado (0 = grátis)' : 'Valor total (deixe vazio p/ desativar)';
 
     div.innerHTML = `
       <span class="tipo-nome-fixo">${escapeHtml(tipoFixo.nome)}</span>
-      <input type="number" class="tipo-total" placeholder="Valor total (deixe vazio p/ desativar)" min="0" value="${total}">
+      <input type="number" class="tipo-total" placeholder="${dicaTotal}" title="${dicaTotal}" min="0" value="${valorTotal}">
       <input type="number" class="tipo-rake" placeholder="Rake" min="0" value="${rake}">
       <span class="tipo-prize">R$ 0,00</span>
       <input type="number" class="tipo-fichas" placeholder="Fichas" title="Montante de fichas desta entrada" min="0" step="1" inputmode="numeric" value="${fichas || ''}">
@@ -2042,7 +2034,8 @@
         const inputRake = linha.querySelector('.tipo-rake');
         const rake = inputRake ? (parseFloat(inputRake.value) || 0) : 0;
         const ehBounty = linha.dataset.tipoChave === 'bounty';
-        const checkAtivo = linha.querySelector('.tipo-ativo');
+        const ehFree = linha.dataset.tipoChave === 'free';
+        const preenchido = linha.querySelector('.tipo-total').value.trim() !== '';
         const inputFichas = linha.querySelector('.tipo-fichas');
 
         return {
@@ -2052,7 +2045,7 @@
           valor_prize: ehBounty ? 0 : Math.max(total - rake, 0),
           ordem: index,
           ...(inputFichas ? { fichas: Math.max(parseInt(inputFichas.value, 10) || 0, 0) } : {}),
-          _ativo: checkAtivo ? checkAtivo.checked : total > 0
+          _ativo: ehFree ? preenchido : total > 0
         };
       })
       .filter(t => t.tipo && t._ativo)
