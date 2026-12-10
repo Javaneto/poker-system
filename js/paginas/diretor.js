@@ -83,18 +83,40 @@
 
   function textoResumoBlinds(estruturaId) {
     const estrutura = estruturasBlinds.find(e => e.id === Number(estruturaId));
-    return estrutura ? textoEstruturaBlinds(estrutura) : 'Nenhuma estrutura selecionada.';
+    return estrutura
+      ? `${estrutura.nome} (${(estrutura.niveis || []).length} níveis)`
+      : 'Nenhuma estrutura selecionada.';
   }
 
-  // "Turbo (12 níveis) · Timechip +5.000 até o nível 6"
-  function textoEstruturaBlinds(estrutura) {
-    const timechip = textoTimechip(estrutura);
-    return `${estrutura.nome} (${(estrutura.niveis || []).length} níveis)${timechip ? ` · ${timechip}` : ''}`;
+  // Resumo da tela Estrutura de Blinds: estrutura e Timechip (sql/037).
+  // timechip: { timechip_fichas, timechip_ate_nivel } (torneio ou padrão).
+  function textoResumoBlindsTimechip(estruturaId, timechip) {
+    const textoTimechip = tsTextoTimechip(timechip);
+    return textoResumoBlinds(estruturaId) + (textoTimechip ? ` · ${textoTimechip}` : '');
   }
 
-  function textoTimechip(estrutura) {
-    const timechip = tsTimechip(estrutura);
-    return timechip ? `Timechip +${tsFormatarFichas(timechip.fichas)} até o nível ${timechip.ateNivel}` : '';
+  // Campos do Timechip como digitados: bônus vazio = 0, nível vazio = null,
+  // texto inválido = NaN.
+  function lerCamposTimechip() {
+    const ler = id => {
+      const campo = document.getElementById(id);
+      const texto = campo.value.trim();
+      if (campo.validity?.badInput) return NaN;
+      if (texto === '') return null;
+      const numero = Number(texto);
+      return Number.isInteger(numero) ? numero : NaN;
+    };
+    const fichas = ler('timechipFichas') ?? 0;
+    return { timechip_fichas: fichas, timechip_ate_nivel: fichas === 0 ? null : ler('timechipAteNivel') };
+  }
+
+  // Mensagem do problema no Timechip digitado (confere o nível com a
+  // estrutura escolhida na mesma tela), ou null.
+  function problemaCamposTimechip() {
+    const { timechip_fichas: fichas, timechip_ate_nivel: ateNivel } = lerCamposTimechip();
+    const estruturaId = document.getElementById('selectEstruturaBlindsModal').value;
+    const estrutura = estruturasBlinds.find(e => e.id === Number(estruturaId));
+    return tsProblemaTimechip(fichas, ateNivel, estrutura ? (estrutura.niveis || []).length : 0);
   }
 
   function textoResumoLimites(limiteRebuy, limiteAddon) {
@@ -189,16 +211,11 @@
     }
   }
 
-  function estruturaBlindsTorneioAtual() {
-
-    if (!torneioAtual) return null;
-
-    return estruturasBlinds.find(e => e.id === torneioAtual.estrutura_blinds_id) || null;
-  }
-
   function obterNiveisTorneioAtual() {
 
-    const estrutura = estruturaBlindsTorneioAtual();
+    if (!torneioAtual) return [];
+
+    const estrutura = estruturasBlinds.find(e => e.id === torneioAtual.estrutura_blinds_id);
 
     return estrutura && Array.isArray(estrutura.niveis) ? estrutura.niveis : [];
   }
@@ -249,7 +266,7 @@
 
     document.getElementById('statJogadoresRegistrados').textContent = `${resumoJogadores.restantes}/${resumoJogadores.total}`;
 
-    const chipCount = tsChipCount(movimentacoesTorneio, valoresTorneio, estruturaBlindsTorneioAtual());
+    const chipCount = tsChipCount(movimentacoesTorneio, valoresTorneio, torneioAtual);
 
     document.getElementById('statChipCount').textContent = chipCount > 0 ? tsFormatarFichas(chipCount) : '-';
     document.getElementById('statAvgStack').textContent = chipCount > 0 && resumoJogadores.restantes > 0
@@ -1062,7 +1079,8 @@
       arredondamento: torneioAtual.arredondamento_premiacao ?? 1,
       blindsId: torneioAtual.estrutura_blinds_id,
       limiteRebuy: torneioAtual.limite_rebuy,
-      limiteAddon: torneioAtual.limite_addon
+      limiteAddon: torneioAtual.limite_addon,
+      timechip: torneioAtual
     });
 
     document.getElementById('premiacaoResumoTexto').textContent =
@@ -1086,14 +1104,14 @@
       ? valoresTorneio.map(v => `${escapeHtml(v.tipo)}: ${formatarMoeda(Number(v.valor_total))}`).join('<br>')
       : 'Nenhum valor configurado ainda.';
 
-    document.getElementById('blindsResumoTexto').textContent = textoResumoBlinds(torneioAtual.estrutura_blinds_id);
+    document.getElementById('blindsResumoTexto').textContent = textoResumoBlindsTimechip(torneioAtual.estrutura_blinds_id, torneioAtual);
     document.getElementById('limitesResumoTexto').textContent = textoResumoLimites(torneioAtual.limite_rebuy, torneioAtual.limite_addon);
 
     document.getElementById('modalConfigTorneioAtual').classList.add('aberto');
   }
 
   // Preenche os campos das telas de Premiação, Blinds e Limites.
-  function preencherCamposEstruturas({ premiacaoId, arredondamento, blindsId, limiteRebuy, limiteAddon }) {
+  function preencherCamposEstruturas({ premiacaoId, arredondamento, blindsId, limiteRebuy, limiteAddon, timechip }) {
 
     const estruturaPremiacao = estruturasPremiacao.find(e => e.id === Number(premiacaoId));
 
@@ -1103,6 +1121,10 @@
 
     document.getElementById('selectEstruturaBlindsModal').value = blindsId || '';
     document.getElementById('nomeEstruturaBlindsEscolhida').textContent = textoResumoBlinds(blindsId);
+
+    const tc = tsTimechip(timechip);
+    document.getElementById('timechipFichas').value = tc ? tc.fichas : '';
+    document.getElementById('timechipAteNivel').value = tc ? tc.ateNivel : '';
 
     document.getElementById('inputLimiteRebuy').value = limiteRebuy ?? '';
     document.getElementById('inputLimiteAddon').value = limiteAddon ?? '';
@@ -1191,12 +1213,21 @@
 
     const estruturaId = document.getElementById('selectEstruturaBlindsModal').value;
 
+    const problemaTimechip = problemaCamposTimechip();
+
+    if (problemaTimechip) {
+      await mostrarAlerta(problemaTimechip);
+      return;
+    }
+
+    const timechip = lerCamposTimechip();
+
     if (modoEdicaoEstruturas === 'padrao') {
-      const salvou = await salvarPadraoTorneio({ estrutura_blinds_id: estruturaId ? Number(estruturaId) : null });
+      const salvou = await salvarPadraoTorneio({ estrutura_blinds_id: estruturaId ? Number(estruturaId) : null, ...timechip });
       if (!salvou) return;
       atualizarPreviewsConfigTorneio();
     } else {
-      document.getElementById('blindsResumoTexto').textContent = textoResumoBlinds(estruturaId);
+      document.getElementById('blindsResumoTexto').textContent = textoResumoBlindsTimechip(estruturaId, timechip);
     }
 
     document.getElementById('modalEditarBlindsTorneio').classList.remove('aberto');
@@ -1229,6 +1260,16 @@
     const arredondamento = lerArredondamentoInput();
     const limiteRebuy = lerLimiteInput('inputLimiteRebuy');
     const limiteAddon = lerLimiteInput('inputLimiteAddon');
+
+    // Timechip (sql/037): conferido de novo, a estrutura pode ter mudado.
+    const problemaTimechip = problemaCamposTimechip();
+
+    if (problemaTimechip) {
+      await mostrarAlerta(`${problemaTimechip} Corrija em Estrutura de Blinds.`);
+      return;
+    }
+
+    const timechip = lerCamposTimechip();
 
     const btn = document.getElementById('btnSalvarConfigTorneio');
     btn.classList.add('disabled');
@@ -1264,7 +1305,7 @@
 
     const { error: erroEstrutura } = await client
       .from('torneios')
-      .update({ ...dadosEstrutura, limite_rebuy: limiteRebuy, limite_addon: limiteAddon })
+      .update({ ...dadosEstrutura, limite_rebuy: limiteRebuy, limite_addon: limiteAddon, ...timechip })
       .eq('id', torneioAtual.id);
 
     btn.classList.remove('disabled');
@@ -2035,7 +2076,7 @@
     const p = padraoPreenchido();
 
     document.getElementById('previewEstruturasPremiacao').textContent = textoResumoPremiacao(p.premiacaoId, p.arredondamento);
-    document.getElementById('previewEstruturasBlinds').textContent = textoResumoBlinds(p.blindsId);
+    document.getElementById('previewEstruturasBlinds').textContent = textoResumoBlindsTimechip(p.blindsId, p.timechip);
     document.getElementById('previewLimites').textContent = textoResumoLimites(p.limiteRebuy, p.limiteAddon);
   }
 
@@ -2049,7 +2090,8 @@
       arredondamento: padraoTorneio.arredondamento_premiacao ?? 1,
       blindsId: padraoTorneio.estrutura_blinds_id ?? null,
       limiteRebuy: padraoTorneio.limite_rebuy ?? null,
-      limiteAddon: padraoTorneio.limite_addon ?? null
+      limiteAddon: padraoTorneio.limite_addon ?? null,
+      timechip: padraoTorneio
     };
   }
 
@@ -2221,9 +2263,7 @@
 
       const qtdNiveis = (e.niveis || []).length;
 
-      const timechip = textoTimechip(e);
-
-      div.innerHTML = `<div class="linha-desfazer-info"><strong>${escapeHtml(e.nome)}</strong>${qtdNiveis} níveis${timechip ? ` · ${escapeHtml(timechip)}` : ""}</div>`;
+      div.innerHTML = `<div class="linha-desfazer-info"><strong>${escapeHtml(e.nome)}</strong>${qtdNiveis} níveis</div>`;
 
       const acoes = document.createElement('div');
       acoes.style.display = 'flex';
@@ -2274,7 +2314,8 @@
 
     document.getElementById('selectEstruturaBlindsModal').value = id;
 
-    document.getElementById('nomeEstruturaBlindsEscolhida').textContent = textoEstruturaBlinds(estrutura);
+    document.getElementById('nomeEstruturaBlindsEscolhida').textContent =
+      `${estrutura.nome} (${(estrutura.niveis || []).length} níveis)`;
 
     document.getElementById('modalEstruturasBlinds').classList.remove('aberto');
     document.getElementById('modalEditarBlindsTorneio').classList.add('aberto');
@@ -2288,7 +2329,6 @@
     niveisBlindAtual = [];
 
     document.getElementById('novaEstruturaBlindsNome').value = '';
-    preencherTimechipFormulario(null);
     document.getElementById('tituloFormularioEstruturaBlinds').textContent = 'Nova Estrutura de Blinds';
     document.getElementById('btnCriarEstruturaBlinds').textContent = 'Criar Estrutura';
 
@@ -2322,7 +2362,6 @@
 
     document.getElementById('novaEstruturaBlindsNome').value = estrutura.nome;
     niveisBlindAtual = JSON.parse(JSON.stringify(estrutura.niveis || []));
-    preencherTimechipFormulario(estrutura);
 
     renderizarNiveisBlindEditor();
 
@@ -2346,7 +2385,6 @@
     niveisBlindAtual = JSON.parse(JSON.stringify(estrutura.niveis || []));
 
     document.getElementById('novaEstruturaBlindsNome').value = `${estrutura.nome} (cópia)`;
-    preencherTimechipFormulario(estrutura);
     document.getElementById('tituloFormularioEstruturaBlinds').textContent = 'Nova Estrutura de Blinds (cópia)';
     document.getElementById('btnCriarEstruturaBlinds').textContent = 'Criar Estrutura';
 
@@ -2434,38 +2472,6 @@
       duracao: ler(linha, '.nivel-duracao', NaN),
       pausa: ler(linha, '.nivel-pausa', 0)
     }));
-  }
-
-  // Timechip (sql/037): bônus de fichas para quem se registra até um nível.
-  function preencherTimechipFormulario(estrutura) {
-    const timechip = tsTimechip(estrutura);
-    document.getElementById('timechipFichas').value = timechip ? timechip.fichas : '';
-    document.getElementById('timechipAteNivel').value = timechip ? timechip.ateNivel : '';
-  }
-
-  // { fichas, ateNivel } como digitado (NaN = inválido; vazio = 0 / null).
-  function lerTimechipFormulario() {
-    const ler = id => {
-      const campo = document.getElementById(id);
-      const texto = campo.value.trim();
-      if (campo.validity?.badInput) return NaN;
-      if (texto === '') return null;
-      const numero = Number(texto);
-      return Number.isInteger(numero) ? numero : NaN;
-    };
-    return { fichas: ler('timechipFichas') ?? 0, ateNivel: ler('timechipAteNivel') };
-  }
-
-  // Mesma regra do banco (sql/037). Devolve a mensagem do problema, ou null.
-  function validarTimechip(timechip, qtdNiveis) {
-    if (!Number.isInteger(timechip.fichas) || timechip.fichas < 0 || timechip.fichas > 100000000) {
-      return 'Timechip: o bônus precisa ser um número inteiro de fichas, de 0 a 100.000.000.';
-    }
-    if (timechip.fichas === 0) return null;
-    if (!Number.isInteger(timechip.ateNivel) || timechip.ateNivel < 1 || timechip.ateNivel > qtdNiveis) {
-      return `Timechip: informe até qual nível o bônus vale (de 1 a ${qtdNiveis}).`;
-    }
-    return null;
   }
 
   // Mesma regra do banco (salvar_estrutura_blinds, sql/027). Devolve a
@@ -2565,31 +2571,20 @@
       return;
     }
 
-    const timechip = lerTimechipFormulario();
-    const problemaTimechip = validarTimechip(timechip, niveisBlindAtual.length);
-
-    if (problemaTimechip) {
-      await mostrarAlerta(problemaTimechip);
-      return;
-    }
-
     const btn = document.getElementById('btnCriarEstruturaBlinds');
     const idEditando = estruturaBlindsEditandoId;
 
     salvandoEstruturaBlinds = true;
     travarBotao(btn, true);
 
-    // Pelo banco (sql/027 e sql/037): confere os níveis e o Timechip e, se a
-    // estrutura está em uso, ajusta o nível que está rodando só se a duração
-    // dele mudou.
+    // Pelo banco (sql/027): confere os níveis e, se a estrutura está em uso,
+    // ajusta o nível que está rodando só se a duração dele mudou.
     let error;
     try {
       ({ error } = await client.rpc('salvar_estrutura_blinds', {
         p_id: idEditando,
         p_nome: nome,
-        p_niveis: niveisBlindAtual,
-        p_timechip_fichas: timechip.fichas,
-        p_timechip_ate_nivel: timechip.fichas > 0 ? timechip.ateNivel : null
+        p_niveis: niveisBlindAtual
       }));
     } catch (erro) {
       error = erro;

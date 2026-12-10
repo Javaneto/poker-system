@@ -611,6 +611,10 @@
     document.getElementById('novoTorneioLimiteRebuy').value = padraoTorneio.limite_rebuy ?? '';
     document.getElementById('novoTorneioLimiteAddon').value = padraoTorneio.limite_addon ?? '';
 
+    const timechipPadrao = tsTimechip(padraoTorneio);
+    document.getElementById('novoTorneioTimechipFichas').value = timechipPadrao ? timechipPadrao.fichas : '';
+    document.getElementById('novoTorneioTimechipAteNivel').value = timechipPadrao ? timechipPadrao.ateNivel : '';
+
     mostrarEtapaNovoTorneio(1);
 
     document.getElementById('modalNovoTorneio').classList.add('aberto');
@@ -680,6 +684,16 @@
       }
     }
 
+    if (etapaNovoTorneio === 3) {
+
+      const problema = problemaTimechipNovoTorneio();
+
+      if (problema) {
+        await mostrarAlerta(problema);
+        return;
+      }
+    }
+
     if (etapaNovoTorneio < TOTAL_ETAPAS_NOVO_TORNEIO) {
       mostrarEtapaNovoTorneio(etapaNovoTorneio + 1);
       return;
@@ -691,6 +705,28 @@
   function lerNumeroOuNulo(id) {
     const valor = document.getElementById(id).value.trim();
     return valor === '' ? null : Math.max(parseInt(valor, 10) || 0, 0);
+  }
+
+  // Timechip (sql/037) como digitado: bônus vazio = 0, nível vazio = null,
+  // texto inválido = NaN.
+  function lerTimechipNovoTorneio() {
+    const ler = id => {
+      const campo = document.getElementById(id);
+      const texto = campo.value.trim();
+      if (campo.validity?.badInput) return NaN;
+      if (texto === '') return null;
+      const numero = Number(texto);
+      return Number.isInteger(numero) ? numero : NaN;
+    };
+    const fichas = ler('novoTorneioTimechipFichas') ?? 0;
+    return { timechip_fichas: fichas, timechip_ate_nivel: fichas === 0 ? null : ler('novoTorneioTimechipAteNivel') };
+  }
+
+  function problemaTimechipNovoTorneio() {
+    const { timechip_fichas: fichas, timechip_ate_nivel: ateNivel } = lerTimechipNovoTorneio();
+    const estruturaId = document.getElementById('novoTorneioEstruturaBlinds').value;
+    const estrutura = estruturasBlinds.find(e => String(e.id) === String(estruturaId));
+    return tsProblemaTimechip(fichas, ateNivel, estrutura ? (estrutura.niveis || []).length : 0);
   }
 
   // Trava da criação: o botão fica desabilitado de verdade (a classe
@@ -725,6 +761,15 @@
     const arredondamento = arredondamentoTexto === '' ? 1 : Math.max(parseInt(arredondamentoTexto, 10) || 0, 0);
     const limiteRebuy = lerNumeroOuNulo('novoTorneioLimiteRebuy');
     const limiteAddon = lerNumeroOuNulo('novoTorneioLimiteAddon');
+
+    const problemaTimechip = problemaTimechipNovoTorneio();
+
+    if (problemaTimechip) {
+      await mostrarAlerta(`${problemaTimechip} Volte à etapa Estrutura de Blinds.`);
+      return;
+    }
+
+    const timechip = lerTimechipNovoTorneio();
 
     const torneioAtualExistente = todosTorneios.find(t => t.id === torneioAtualId);
 
@@ -770,6 +815,19 @@
       if (!data?.torneio_id) {
         await mostrarAlerta('Erro ao criar torneio');
         return;
+      }
+
+      // Timechip (sql/037): gravado no torneio recém-criado.
+      if (timechip.timechip_fichas > 0) {
+        const { error: erroTimechip } = await client
+          .from('torneios')
+          .update(timechip)
+          .eq('id', data.torneio_id);
+
+        if (erroTimechip) {
+          console.error(erroTimechip);
+          await mostrarAlerta('O torneio foi criado, mas o Timechip não foi gravado. Configure de novo no Diretor: Configurar > Estrutura de Blinds.');
+        }
       }
 
       window.location.href = urlDiretor(data.torneio_id);

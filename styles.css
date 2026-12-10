@@ -1837,6 +1837,12 @@ body.mnu-gaveta .mini-relogio {
   color: var(--texto-sobre-cor);
 }
 
+/* Timechip: bônus e nível lado a lado (Diretor e Novo Torneio) */
+.timechip-campos { display: flex; gap: 12px; }
+.timechip-campos label { flex: 1; min-width: 0; }
+.timechip-campos input { width: 100%; }
+.timechip-campos .wizard-rotulo { display: block; }
+
 .wizard-rotulo {
   color: var(--apagado);
   font-size: 12px;
