@@ -3,7 +3,8 @@
  *
  *   - Ajustar: soma ou subtrai do prêmio total, com observação. Cada ajuste
  *     fica no histórico (torneio_premiacao_ajustes) e pode ser desfeito.
- *     Ao somar, dá para premiar a próxima posição com o valor.
+ *     Ao somar, o valor pode sair do rake do torneio (sql/036); ao subtrair,
+ *     pode ir para a próxima posição.
  *   - Premiação por posição: valor de cada posição editável e um texto
  *     opcional (ex.: "Bilhete" → "Bilhete + R$ 100"). A soma nunca passa do
  *     prêmio total. Salva em torneios.premiacao_manual; vazia = estrutura.
@@ -262,6 +263,7 @@ function renderizarHistoricoAjustes() {
         <div class="cg-fin-lanc-info">
           <span>${formatarDataHora(a.criado_em)}</span>
           ${proxima ? `<span>Para o ${Number(a.proxima_posicao)}º lugar (prêmio total não muda)</span>` : ''}
+          ${a.do_rake ? '<span>Descontado do rake do torneio</span>' : ''}
           ${a.observacao ? `<span class="cg-obs">${escapeHtml(a.observacao)}</span>` : ''}
         </div>
         <strong>${valor > 0 ? '+' : '−'} ${formatarMoeda(Math.abs(valor))}</strong>
@@ -449,6 +451,7 @@ async function abrirModalAjusteValorPremio() {
   document.getElementById('apAjusteValor').value = '';
   document.getElementById('apAjusteObs').value = '';
   document.getElementById('apProximaPosicao').checked = false;
+  document.getElementById('apDoRake').checked = false;
 
   apChaveAjuste = gerarChaveOperacao();
   travarBotao(document.getElementById('apBtnConfirmarAjuste'), false);
@@ -476,9 +479,13 @@ function selecionarTipoAjustePremio(sinal) {
   btnAdd.setAttribute('aria-pressed', adicionar ? 'true' : 'false');
   btnSub.setAttribute('aria-pressed', adicionar ? 'false' : 'true');
 
-  const proxima = adicionar ? apPremiosSalvos().length + 1 : apPercentuaisEstrutura().length + 1;
+  // Somar: pode sair do rake. Subtrair: pode ir para a próxima posição.
+  document.getElementById('apDoRakeLinha').classList.toggle('oculto', !adicionar);
+  document.getElementById('apProximaPosicaoLinha').classList.toggle('oculto', adicionar);
+  document.getElementById('apDoRakeTexto').textContent =
+    `Descontar do rake do torneio (disponível: ${moedaCentavos(Math.max(rakeDisponivelCent(), 0))})`;
   document.getElementById('apProximaPosicaoTexto').textContent =
-    `Premiar a próxima posição (${proxima}º) com este valor`;
+    `Premiar a próxima posição (${apPercentuaisEstrutura().length + 1}º) com este valor`;
 
   const btn = document.getElementById('apBtnConfirmarAjuste');
   btn.className = adicionar ? 'btn-green' : 'btn-red';
@@ -490,6 +497,10 @@ function selecionarTipoAjustePremio(sinal) {
 function apPercentuaisEstrutura() {
   const estrutura = estruturasPremiacao.find(e => e.id === torneioAtual?.premiacao_estrutura_id);
   return Array.isArray(estrutura?.percentuais) ? estrutura.percentuais : [];
+}
+
+function apDoRakeMarcado() {
+  return apTipoAjuste > 0 && document.getElementById('apDoRake').checked;
 }
 
 function apSubtrairProximaMarcado() {
@@ -523,7 +534,9 @@ function atualizarPreviaAjustePremio() {
   const subtrairProxima = apSubtrairProximaMarcado();
 
   document.getElementById('apAjusteDica').textContent = apTipoAjuste > 0
-    ? 'O valor soma no prêmio total do torneio.'
+    ? apDoRakeMarcado()
+      ? 'A casa abre mão deste valor: o rake acumulado diminui e o prêmio total aumenta no mesmo valor.'
+      : 'O valor soma no prêmio total do torneio.'
     : subtrairProxima
       ? 'O prêmio total não muda: o valor sai da estrutura (as posições são recalculadas sobre o restante) e vai para a próxima posição.'
       : 'O valor sai do prêmio total do torneio.';
@@ -586,7 +599,7 @@ async function confirmarAjusteValorPremio() {
 
   const valor = apValorDigitado();
   const observacao = document.getElementById('apAjusteObs').value.trim();
-  const proximaPosicao = apTipoAjuste > 0 && document.getElementById('apProximaPosicao').checked;
+  const doRake = apDoRakeMarcado();
 
   if (!(valor > 0) || valor > 1000000) {
     await mostrarAlerta('Informe um valor válido (até R$ 1.000.000,00).');
@@ -601,6 +614,12 @@ async function confirmarAjusteValorPremio() {
   }
 
   if (apSubtrairProximaMarcado()) return confirmarSubtrairProximaPosicao();
+
+  if (doRake && tsCentavos(valor) > rakeDisponivelCent()) {
+    await mostrarAlerta(`O valor passa do rake disponível do torneio (${moedaCentavos(Math.max(rakeDisponivelCent(), 0))}).`);
+    document.getElementById('apAjusteValor').focus();
+    return;
+  }
 
   const total = apPremioTotal();
   const delta = apTipoAjuste * valor;
@@ -619,23 +638,16 @@ async function confirmarAjusteValorPremio() {
     }
   }
 
-  // A próxima posição parte da premiação salva (o banco monta a lista).
-  if (proximaPosicao && apEditado) {
-    await mostrarAlerta('Salve (ou descarte, fechando e abrindo de novo) as alterações da premiação por posição antes de premiar a próxima posição.');
-    return;
-  }
-
   const chave = apChaveAjuste || (apChaveAjuste = gerarChaveOperacao());
 
-  const gravou = await apGravarAjuste(() => client.rpc('ajustar_premio_torneio', {
+  await apGravarAjuste(() => client.rpc('ajustar_premio_torneio', {
     p_torneio_id: torneioAtual.id,
     p_valor: delta,
     p_observacao: observacao,
-    p_proxima_posicao: proximaPosicao,
-    p_chave: chave
+    p_proxima_posicao: false,
+    p_chave: chave,
+    p_do_rake: doRake
   }), 'Erro ao ajustar o prêmio. Tente de novo.');
-
-  if (gravou && proximaPosicao) apEditado = false;
 }
 
 // O prêmio total fica igual: só a premiação por posição muda (vira manual).
@@ -696,7 +708,7 @@ async function desfazerAjustePremiacao(id) {
     }
 
     const descricao = `${valor > 0 ? 'adição' : 'subtração'} de ${formatarMoeda(Math.abs(valor))}${ajuste.observacao ? ` (${ajuste.observacao})` : ''}`;
-    pergunta = `Desfazer a ${descricao}? O prêmio total volta para ${formatarMoeda(novoTotalCent / 100)}.${voltaPremiacao ? ' A premiação por posição volta a ser a de antes desse ajuste.' : ''}`;
+    pergunta = `Desfazer a ${descricao}? O prêmio total volta para ${formatarMoeda(novoTotalCent / 100)}.${ajuste.do_rake ? ' O valor volta para o rake do torneio.' : ''}${voltaPremiacao ? ' A premiação por posição volta a ser a de antes desse ajuste.' : ''}`;
   }
 
   if (!await mostrarConfirm(pergunta)) return;

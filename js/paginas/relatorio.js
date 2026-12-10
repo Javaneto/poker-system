@@ -174,7 +174,7 @@
         ${kpi('Financeiro do Cash', formatarMoeda(n.recolhido),
           `Rake ${formatarMoeda(n.rake)} · Caixinha ${formatarMoeda(n.caixinha)}${paraCentavos(n.jackpot) > 0 ? ` · Jackpot ${formatarMoeda(n.jackpot)}` : ''}`)}
         ${kpi('Entradas em Torneios', formatarMoeda(n.torneio_entradas),
-          `${qtd(n.torneio_entradas_qtd, 'registro/rebuy/add-on', 'registros/rebuys/add-ons')} · Rake ${formatarMoeda(n.torneio_rake)}`)}
+          `${qtd(n.torneio_entradas_qtd, 'registro/rebuy/add-on', 'registros/rebuys/add-ons')} · Rake ${formatarMoeda(n.torneio_rake)}${paraCentavos(n.torneio_rake_premio) > 0 ? ` (${formatarMoeda(n.torneio_rake_premio)} do rake foi para prêmios)` : ''}`)}
         ${kpi('Prêmios de torneio', formatarMoeda(n.torneio_premios), qtd(n.torneio_premios_qtd, 'prêmio', 'prêmios'))}
         ${kpi('Sessões finalizadas', Number(n.sessoes || 0))}
         ${kpi('Jogadores', Number(n.jogadores || 0), 'com movimentação no período')}

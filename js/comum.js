@@ -236,6 +236,7 @@ const MENSAGENS_ERRO_BANCO = {
   VALOR_AJUSTE_INVALIDO: 'Valor inválido: até R$ 1.000.000,00, com no máximo 2 casas.',
   OBSERVACAO_OBRIGATORIA: 'A observação é obrigatória.',
   PREMIO_NEGATIVO: 'O prêmio total ficaria negativo.',
+  RAKE_INSUFICIENTE: 'O valor passa do rake disponível do torneio.',
   SEM_ESTRUTURA_PREMIACAO: 'O torneio não tem estrutura de premiação para recalcular as posições.',
   SUBTRACAO_JA_EXISTE: 'Já existe uma subtração para a próxima posição. Para mudar o valor, desfaça a anterior no Histórico.',
   VALOR_MAIOR_QUE_PREMIO: 'O valor tem que ser menor que o prêmio total.',
