@@ -483,8 +483,9 @@
         justify-content: center;
       }
 
-      /* Registrar Pagamento vem antes do Torneio no celular */
-      #painelRegistrarPagamento {
+      /* Ordem no celular: Registrar Pagamento, Relógio e Nível, Torneio */
+      #painelRegistrarPagamento,
+      #painelRelogioNivel {
         order: -1;
       }
 
@@ -637,7 +638,7 @@
         <div id="botoesPagamento" class="grid-tiles-2col oculto"></div>
       </section>
 
-      <section class="card dir-painel">
+      <section class="card dir-painel" id="painelRelogioNivel">
         <h2>Relógio e Nível</h2>
 
         <div class="grid-tiles-2col">
