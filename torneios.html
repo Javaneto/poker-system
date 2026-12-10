@@ -12,6 +12,7 @@
   <script src="https://unpkg.com/@supabase/supabase-js@2.119.2/dist/umd/supabase.js" integrity="sha384-A97u3Qnt9GZHURO9YJZRe7VQgGUeFzcv6I1oIGnUTxQrCxnpQMwR0/G8F2zt9abZ" crossorigin="anonymous"></script>
   <script src="js/supabase.js"></script>
   <script src="js/comum.js"></script>
+  <script src="js/torneio-stats.js"></script>
 
   <link rel="stylesheet" href="styles.css">
 </head>
@@ -88,6 +89,18 @@
 
       <div id="novoTorneioEtapa3" class="wizard-etapa oculto">
         <h2 style="margin-top:0;">Novo Torneio — Estrutura de Blinds</h2>
+
+        <p class="wizard-rotulo">Timechip — bônus de fichas para cada registro (buy-in) feito até o nível escolhido, inclusive. Em branco = sem Timechip.</p>
+        <div class="timechip-campos">
+          <label>
+            <span class="wizard-rotulo">Bônus (fichas)</span>
+            <input type="number" id="novoTorneioTimechipFichas" min="0" max="100000000" step="1" inputmode="numeric" placeholder="Sem bônus">
+          </label>
+          <label>
+            <span class="wizard-rotulo">Até o nível</span>
+            <input type="number" id="novoTorneioTimechipAteNivel" min="1" step="1" inputmode="numeric" placeholder="Ex.: 6">
+          </label>
+        </div>
 
         <p class="wizard-rotulo">Estrutura de Blinds</p>
         <select id="novoTorneioEstruturaBlinds">

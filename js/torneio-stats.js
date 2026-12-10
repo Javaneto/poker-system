@@ -8,6 +8,14 @@
  * tipo em tipo_registro; as variantes "Buy-in Duplo", "Rebuy Triplo" usam a
  * linha "Duplo"/"Triplo".
  *
+ * Timechip (sql/037): o torneio pode dar um bônus de fichas
+ * (torneios.timechip_fichas) a cada registro (buy-in) feito até o nível
+ * timechip_ate_nivel, inclusive. Fica na tela "Estrutura de Blinds" do torneio
+ * (e no padrão de "Estruturas de Torneio"), por fora da estrutura escolhida.
+ * A movimentação guarda o nível do relógio na
+ * hora da entrada (nivel_relogio, 1 = primeiro nível). Rebuy e add-on não
+ * ganham; entradas antigas, sem nível, também não.
+ *
  * Eliminação: quem tem colocação em torneio_resultados (posição > 1) está fora.
  */
 
@@ -26,11 +34,50 @@ function tsFichasDaMovimentacao(mov, valores) {
   return Math.max(parseInt(valor?.fichas, 10) || 0, 0);
 }
 
-// Total de fichas que entraram no torneio (registros, rebuys e add-ons).
-function tsChipCount(movs, valores) {
+// Timechip do torneio (ou do padrão): { fichas, ateNivel } ou null (sem Timechip).
+function tsTimechip(torneio) {
+  const fichas = Math.max(parseInt(torneio?.timechip_fichas, 10) || 0, 0);
+  const ateNivel = parseInt(torneio?.timechip_ate_nivel, 10) || 0;
+  return fichas > 0 && ateNivel >= 1 ? { fichas, ateNivel } : null;
+}
+
+// "Timechip +5.000 até o nível 6", ou '' sem Timechip.
+function tsTextoTimechip(torneio) {
+  const timechip = tsTimechip(torneio);
+  return timechip ? `Timechip +${tsFormatarFichas(timechip.fichas)} até o nível ${timechip.ateNivel}` : '';
+}
+
+// Confere o Timechip digitado (mesma regra do banco, sql/037). fichas: número
+// ou NaN (vazio = 0); ateNivel: número, NaN ou null. qtdNiveis: níveis da
+// estrutura escolhida (0 = sem estrutura: só confere que é 1 ou mais).
+// Devolve a mensagem do problema, ou null.
+function tsProblemaTimechip(fichas, ateNivel, qtdNiveis) {
+  if (!Number.isInteger(fichas) || fichas < 0 || fichas > 100000000) {
+    return 'Timechip: o bônus precisa ser um número inteiro de fichas, de 0 a 100.000.000.';
+  }
+  if (fichas === 0) return null;
+  if (!Number.isInteger(ateNivel) || ateNivel < 1 || (qtdNiveis > 0 && ateNivel > qtdNiveis)) {
+    return qtdNiveis > 0
+      ? `Timechip: informe até qual nível o bônus vale (de 1 a ${qtdNiveis}).`
+      : 'Timechip: informe até qual nível o bônus vale (1 ou mais).';
+  }
+  return null;
+}
+
+// Bônus do Timechip desta movimentação (0 se não ganha).
+function tsBonusTimechip(mov, timechip) {
+  if (!timechip || mov.tipo !== 'Registro' || !TS_NOMES_BUYIN.includes(mov.tipo_registro)) return 0;
+  const nivel = parseInt(mov.nivel_relogio, 10);
+  return nivel >= 1 && nivel <= timechip.ateNivel ? timechip.fichas : 0;
+}
+
+// Total de fichas que entraram no torneio (registros, rebuys e add-ons),
+// com o bônus do Timechip do torneio, se houver.
+function tsChipCount(movs, valores, torneio = null) {
+  const timechip = tsTimechip(torneio);
   return movs
     .filter(m => TS_TIPOS_ENTRADA.includes(m.tipo))
-    .reduce((soma, m) => soma + tsFichasDaMovimentacao(m, valores), 0);
+    .reduce((soma, m) => soma + tsFichasDaMovimentacao(m, valores) + tsBonusTimechip(m, timechip), 0);
 }
 
 function tsJogadoresRegistrados(movs) {

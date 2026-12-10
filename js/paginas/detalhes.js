@@ -413,7 +413,7 @@
       tarefas.push((async () => {
         novo.movimentacoes = await buscarTodasPorId(() => client
           .from('movimentacoes')
-          .select('id,jogador,tipo,tipo_registro,valor_prize')
+          .select('id,jogador,tipo,tipo_registro,valor_prize,nivel_relogio')
           .eq('torneio_id', torneioId));
       })());
     }
@@ -651,7 +651,7 @@
 
     document.getElementById('tvJogadores').textContent = `${resumoJogadores.restantes}/${resumoJogadores.total} Jogadores`;
 
-    const chipCount = tsChipCount(movimentacoesTorneio, valoresTorneio);
+    const chipCount = tsChipCount(movimentacoesTorneio, valoresTorneio, torneioAtual);
 
     document.getElementById('tvChipCount').textContent = chipCount > 0 ? tsFormatarFichas(chipCount) : '-';
     document.getElementById('tvAvgStack').textContent = chipCount > 0 && resumoJogadores.restantes > 0
