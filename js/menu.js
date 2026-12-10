@@ -42,7 +42,6 @@
     { rotulo: 'Jogadores', icone: 'jogadores', href: 'jogadores.html' },
     { rotulo: 'Ranking', icone: 'ranking', href: 'rankings.html' },
     { rotulo: 'Relatório', icone: 'relatorio', href: 'relatorio.html' },
-    { rotulo: 'Estruturas de Torneio', icone: 'config', href: 'diretor.html#config', id: 'btnConfigTorneioMenu', paginaAcao: 'diretor.html', acao: 'abrirModalEstruturas' },
     // Só aparece para o administrador (js/supabase.js avisa o papel: evento 'rpg:usuario').
     { rotulo: 'Configurações', icone: 'ajustes', href: 'configuracoes.html', soAdmin: true }
   ];

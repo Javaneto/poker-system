@@ -2974,7 +2974,6 @@
 
     document.getElementById('btnDesfazerTorneio').classList.remove('disabled');
     document.getElementById('btnClassificacaoTorneio').classList.remove('disabled');
-    document.getElementById('btnConfigTorneioMenu').classList.remove('disabled');
 
     if (torneioAtual && torneioAtual.status !== 'encerrado') {
       document.getElementById('btnConfigTorneioAtual').classList.remove('disabled');
