@@ -322,6 +322,13 @@
     .ap-secao-titulo h3 { font-size: 15px; margin: 0; }
     .ap-dica { color: var(--apagado); font-size: 13px; margin: 6px 0 10px; }
     .ap-dica:empty { display: none; }
+
+    /* Timechip (Estrutura de Blinds) */
+    .timechip-secao { border-top: 1px solid var(--borda); padding-top: 12px; margin-bottom: 16px; }
+    .timechip-secao h3 { font-size: 15px; margin: 0; }
+    .timechip-campos { display: flex; gap: 12px; }
+    .timechip-campos label { flex: 1; min-width: 0; }
+    .timechip-campos input { width: 100%; margin-bottom: 0; }
     .ap-aviso {
       margin: -6px 0 14px; padding: 10px 12px; border-radius: 10px;
       background: var(--tint-verde); color: var(--tx-verde); font-size: 13px; font-weight: 600;
@@ -1198,6 +1205,21 @@
     <button type="button" class="btn-gray" style="margin-bottom:16px;" data-click="adicionarNivelBlind()">
       + Adicionar Nível
     </button>
+
+    <div class="timechip-secao">
+      <h3>Timechip</h3>
+      <p class="ap-dica">Bônus de fichas para quem se registra cedo: cada registro (buy-in) feito até o nível escolhido, inclusive, soma o bônus no Chip Count. Rebuy e add-on não ganham. Deixe o bônus em branco para não usar.</p>
+      <div class="timechip-campos">
+        <label>
+          <span class="cg-rotulo">Bônus (fichas)</span>
+          <input type="number" id="timechipFichas" min="0" max="100000000" step="1" inputmode="numeric" placeholder="Ex.: 5000">
+        </label>
+        <label>
+          <span class="cg-rotulo">Até o nível</span>
+          <input type="number" id="timechipAteNivel" min="1" step="1" inputmode="numeric" placeholder="Ex.: 6">
+        </label>
+      </div>
+    </div>
 
     <div class="modal-acoes">
       <button class="btn-gray" data-click="cancelarFormularioEstruturaBlinds()">

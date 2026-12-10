@@ -224,6 +224,8 @@ const MENSAGENS_ERRO_BANCO = {
   NIVEIS_INVALIDOS: 'Confira os níveis: duração de 1 a 600 minutos, números sem sinal negativo e big blind não menor que o small.',
   ESTRUTURA_EM_USO: 'Esta estrutura de blinds está em uso por um torneio aberto e não pode ser excluída.',
   ESTRUTURA_NAO_ENCONTRADA: 'Esta estrutura de blinds não existe mais (foi excluída em outro aparelho).',
+  // Timechip (sql/037)
+  TIMECHIP_INVALIDO: 'Confira o Timechip: bônus de 0 a 100.000.000 fichas e o nível limite entre o primeiro e o último nível da estrutura.',
   // Encerramento, classificação e premiação (sql/028)
   ENCERRAMENTO_MUDOU: 'A classificação, as entradas ou a premiação mudaram enquanto a confirmação estava aberta. Nada foi gravado: confira os valores e encerre de novo.',
   PREMIACAO_MAIOR_QUE_TOTAL: 'A premiação por posição soma mais que o prêmio total. Corrija em Ajustar Prêmio.',

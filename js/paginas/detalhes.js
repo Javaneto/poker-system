@@ -319,13 +319,21 @@
     return `${String(h).padStart(2, '0')}:${String(min).padStart(2, '0')}`;
   }
 
+  // Estrutura de blinds do torneio atual (null se não carregou ou não tem).
+  function estruturaBlindsDoTorneio() {
+
+    if (!torneioAtual || !estruturaBlinds) return null;
+    if (String(estruturaBlinds.id) !== String(torneioAtual.estrutura_blinds_id)) return null;
+
+    return estruturaBlinds;
+  }
+
   // Níveis da estrutura de blinds do torneio atual ([] se não carregou ou não tem).
   function niveisDoTorneio() {
 
-    if (!torneioAtual || !estruturaBlinds) return [];
-    if (String(estruturaBlinds.id) !== String(torneioAtual.estrutura_blinds_id)) return [];
+    const estrutura = estruturaBlindsDoTorneio();
 
-    return Array.isArray(estruturaBlinds.niveis) ? estruturaBlinds.niveis : [];
+    return estrutura && Array.isArray(estrutura.niveis) ? estrutura.niveis : [];
   }
 
   // ---- Carga dos dados ----
@@ -413,7 +421,7 @@
       tarefas.push((async () => {
         novo.movimentacoes = await buscarTodasPorId(() => client
           .from('movimentacoes')
-          .select('id,jogador,tipo,tipo_registro,valor_prize')
+          .select('id,jogador,tipo,tipo_registro,valor_prize,nivel_relogio')
           .eq('torneio_id', torneioId));
       })());
     }
@@ -437,7 +445,7 @@
         if (idBlinds === null) { novo.blinds = null; return; }
         const { data, error } = await client
           .from('estruturas_blinds')
-          .select('id,niveis')
+          .select('id,niveis,timechip_fichas,timechip_ate_nivel')
           .eq('id', idBlinds)
           .maybeSingle();
         if (error) throw error;
@@ -651,7 +659,7 @@
 
     document.getElementById('tvJogadores').textContent = `${resumoJogadores.restantes}/${resumoJogadores.total} Jogadores`;
 
-    const chipCount = tsChipCount(movimentacoesTorneio, valoresTorneio);
+    const chipCount = tsChipCount(movimentacoesTorneio, valoresTorneio, estruturaBlindsDoTorneio());
 
     document.getElementById('tvChipCount').textContent = chipCount > 0 ? tsFormatarFichas(chipCount) : '-';
     document.getElementById('tvAvgStack').textContent = chipCount > 0 && resumoJogadores.restantes > 0

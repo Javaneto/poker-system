@@ -8,6 +8,12 @@
  * tipo em tipo_registro; as variantes "Buy-in Duplo", "Rebuy Triplo" usam a
  * linha "Duplo"/"Triplo".
  *
+ * Timechip (sql/037): a estrutura de blinds pode dar um bônus de fichas
+ * (timechip_fichas) a cada registro (buy-in) feito até o nível
+ * timechip_ate_nivel, inclusive. A movimentação guarda o nível do relógio na
+ * hora da entrada (nivel_relogio, 1 = primeiro nível). Rebuy e add-on não
+ * ganham; entradas antigas, sem nível, também não.
+ *
  * Eliminação: quem tem colocação em torneio_resultados (posição > 1) está fora.
  */
 
@@ -26,11 +32,27 @@ function tsFichasDaMovimentacao(mov, valores) {
   return Math.max(parseInt(valor?.fichas, 10) || 0, 0);
 }
 
-// Total de fichas que entraram no torneio (registros, rebuys e add-ons).
-function tsChipCount(movs, valores) {
+// Timechip da estrutura de blinds: { fichas, ateNivel } ou null (sem Timechip).
+function tsTimechip(estruturaBlinds) {
+  const fichas = Math.max(parseInt(estruturaBlinds?.timechip_fichas, 10) || 0, 0);
+  const ateNivel = parseInt(estruturaBlinds?.timechip_ate_nivel, 10) || 0;
+  return fichas > 0 && ateNivel >= 1 ? { fichas, ateNivel } : null;
+}
+
+// Bônus do Timechip desta movimentação (0 se não ganha).
+function tsBonusTimechip(mov, timechip) {
+  if (!timechip || mov.tipo !== 'Registro' || !TS_NOMES_BUYIN.includes(mov.tipo_registro)) return 0;
+  const nivel = parseInt(mov.nivel_relogio, 10);
+  return nivel >= 1 && nivel <= timechip.ateNivel ? timechip.fichas : 0;
+}
+
+// Total de fichas que entraram no torneio (registros, rebuys e add-ons),
+// com o bônus do Timechip da estrutura de blinds, se houver.
+function tsChipCount(movs, valores, estruturaBlinds = null) {
+  const timechip = tsTimechip(estruturaBlinds);
   return movs
     .filter(m => TS_TIPOS_ENTRADA.includes(m.tipo))
-    .reduce((soma, m) => soma + tsFichasDaMovimentacao(m, valores), 0);
+    .reduce((soma, m) => soma + tsFichasDaMovimentacao(m, valores) + tsBonusTimechip(m, timechip), 0);
 }
 
 function tsJogadoresRegistrados(movs) {
