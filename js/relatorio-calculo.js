@@ -74,11 +74,12 @@ function resumoLinhaSessao(s) {
 //   pagoNaHora  = entradas pagas na hora da compra
 //   recebido    = pagamentos do jogador (+); pagoJogador = pagos pelo clube
 //   cobranca    = dívidas lançadas (modalidade Cobrança/Dívida)
+//   cortesia    = valor dado pela casa (modalidade Cortesia; não é dinheiro)
 //   ficouNoSaldo = Saiu − entradas não pagas + Pagamentos (o que a sessão
 //                  deixou na conta do jogador; mesma conta do Fechamento)
 function resumoItensSessao(movs) {
 
-  const r = { entrada: 0, pagoNaHora: 0, saida: 0, recebido: 0, pagoJogador: 0, cobranca: 0, jogo: 0, ficouNoSaldo: 0 };
+  const r = { entrada: 0, pagoNaHora: 0, saida: 0, recebido: 0, pagoJogador: 0, cobranca: 0, cortesia: 0, jogo: 0, ficouNoSaldo: 0 };
   let entradaNaoPaga = 0;
   let pagamentos = 0;
 
@@ -92,6 +93,7 @@ function resumoItensSessao(movs) {
     } else if (m.tipo === 'Pagamento') {
       pagamentos += c;
       if (['Cobrança', 'Dívida'].includes(m.modalidade)) r.cobranca -= c;
+      else if (m.modalidade === 'Cortesia') r.cortesia += c;
       else if (c > 0) r.recebido += c;
       else r.pagoJogador -= c;
     }

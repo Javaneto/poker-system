@@ -156,13 +156,14 @@
         ${linha('Pago aos jogadores', formatarMoeda(n.pago_jogadores), qtd(n.pago_jogadores_qtd, 'pagamento', 'pagamentos'))}
         ${linha('Saiu do caixa', formatarMoeda(n.caixa_saiu), '', 'total')}
         ${linha('Saldo do caixa no período', htmlResultado(saldoC), '', 'saldo')}
-        <p class="rel-nota">Rake, caixinha e jackpot não entram nesta conta: esse dinheiro já entrou nas compras. Compras fiadas e cobranças não são dinheiro e aparecem abaixo.</p>
+        <p class="rel-nota">Rake, caixinha e jackpot não entram nesta conta: esse dinheiro já entrou nas compras. Compras fiadas, cobranças e cortesias não são dinheiro e aparecem abaixo.</p>
       </div>
 
       <h2 class="rel-secao">Contas dos jogadores</h2>
       <div class="rel-kpis">
         ${kpi('Fiado no período', formatarMoeda(n.fiado), qtd(n.fiado_qtd, 'compra não paga', 'compras não pagas'))}
         ${kpi('Cobranças lançadas', formatarMoeda(n.cobrancas), qtd(n.cobrancas_qtd, 'cobrança', 'cobranças'))}
+        ${kpi('Cortesias da casa', formatarMoeda(n.cortesias || 0), qtd(n.cortesias_qtd, 'cortesia', 'cortesias'))}
         ${kpi('A receber agora', formatarMoeda(n.a_receber), qtd(n.a_receber_jogadores, 'jogador deve', 'jogadores devem'), paraCentavos(n.a_receber) > 0 ? 'negativo' : '')}
         ${kpi('A pagar agora', formatarMoeda(n.a_pagar), qtd(n.a_pagar_jogadores, 'jogador a receber', 'jogadores a receber'), paraCentavos(n.a_pagar) > 0 ? 'positivo' : '')}
       </div>
@@ -337,6 +338,7 @@
       ${r.recebido ? linha('Recebido do jogador', moeda(r.recebido)) : ''}
       ${r.pagoJogador ? linha('Pago ao jogador', moeda(r.pagoJogador)) : ''}
       ${r.cobranca ? linha('Cobranças lançadas', moeda(r.cobranca)) : ''}
+      ${r.cortesia ? linha('Cortesia da casa', moeda(r.cortesia)) : ''}
       ${linha('Ficou no saldo do jogador', htmlResultado(r.ficouNoSaldo))}
 
       <div style="max-height:260px;overflow-y:auto;margin-top:10px;">${listaHtml}</div>

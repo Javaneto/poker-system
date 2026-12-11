@@ -565,7 +565,9 @@
     let apagado = false;
 
     if (m.tipo === 'Pagamento') {
-      titulo = ['Cobrança', 'Dívida'].includes(m.modalidade) ? 'Cobrança' : (valor < 0 ? 'Pago ao jogador' : 'Pagamento do jogador');
+      titulo = ['Cobrança', 'Dívida'].includes(m.modalidade) ? 'Cobrança'
+        : m.modalidade === 'Cortesia' ? 'Cortesia da casa'
+        : (valor < 0 ? 'Pago ao jogador' : 'Pagamento do jogador');
       efeito = valor;
     } else if (m.tipo === 'Saída') {
       titulo = `Saída (${ehTorneio ? 'torneio' : 'cash'})`;
@@ -1069,24 +1071,43 @@
   let lancChave = null;
   let lancando = false;
 
+  // Cortesia: a casa dá o valor ao jogador (soma no saldo, mas não é dinheiro
+  // que entrou no caixa). Gravada por lancar_cortesia_jogador (sql/038) como
+  // tipo 'Pagamento', valor positivo, modalidade 'Cortesia'.
+  const TEXTOS_LANCAMENTO = {
+    pagamento: {
+      titulo: 'Registrar Pagamento', nome: 'pagamento', botao: 'Registrar Pagamento', classeBotao: 'btn-green',
+      rotuloObs: 'Observações', placeholderObs: 'Observações', motivoObrigatorio: false,
+      dica: 'O jogador pagou ao clube: o valor soma (+) no saldo dele.'
+    },
+    debito: {
+      titulo: 'Lançar Débito Manual', nome: 'débito', botao: 'Confirmar Débito', classeBotao: 'btn-red',
+      rotuloObs: 'Descrição / Motivo *', placeholderObs: 'Ex: Mensalidade, multa, ajuste...', motivoObrigatorio: true,
+      dica: 'O valor desconta (−) do saldo do jogador: ele passa a dever ao clube.'
+    },
+    cortesia: {
+      titulo: 'Cortesia', nome: 'cortesia', botao: 'Confirmar Cortesia', classeBotao: 'btn-cortesia',
+      rotuloObs: 'Motivo *', placeholderObs: 'Ex: aniversário, promoção, fidelidade...', motivoObrigatorio: true,
+      dica: 'A casa dá este valor ao jogador: soma (+) no saldo dele, mas não entra no caixa. Aparece no Relatório > Resumo.'
+    }
+  };
+
   function abrirLancamento(tipo) {
 
     if (!adminLiberado) return;
 
     tipoLancamento = tipo;
-    const debito = tipo === 'debito';
+    const textos = TEXTOS_LANCAMENTO[tipo];
 
-    document.getElementById('lancTitulo').textContent = debito ? 'Lançar Débito Manual' : 'Registrar Pagamento';
-    document.getElementById('lancObsRotulo').textContent = debito ? 'Descrição / Motivo *' : 'Observações';
-    document.getElementById('lancObs').placeholder = debito ? 'Ex: Mensalidade, multa, ajuste...' : 'Observações';
-    document.getElementById('lancDica').textContent = debito
-      ? 'O valor desconta (−) do saldo do jogador: ele passa a dever ao clube.'
-      : 'O jogador pagou ao clube: o valor soma (+) no saldo dele.';
+    document.getElementById('lancTitulo').textContent = textos.titulo;
+    document.getElementById('lancObsRotulo').textContent = textos.rotuloObs;
+    document.getElementById('lancObs').placeholder = textos.placeholderObs;
+    document.getElementById('lancDica').textContent = textos.dica;
 
     const btn = document.getElementById('btnConfirmarLancamento');
-    btn.textContent = debito ? 'Confirmar Débito' : 'Registrar Pagamento';
-    btn.classList.toggle('btn-red', debito);
-    btn.classList.toggle('btn-green', !debito);
+    btn.textContent = textos.botao;
+    btn.classList.remove('btn-red', 'btn-green', 'btn-cortesia');
+    btn.classList.add(textos.classeBotao);
 
     document.getElementById('lancJogador').value = '';
     lancJogadorSelecionado = null;
@@ -1196,7 +1217,9 @@
     if (!adminLiberado || lancando) return;
 
     const debito = tipoLancamento === 'debito';
-    const nomeTipo = debito ? 'débito' : 'pagamento';
+    const cortesia = tipoLancamento === 'cortesia';
+    const textos = TEXTOS_LANCAMENTO[tipoLancamento];
+    const nomeTipo = textos.nome;
     const jogador = lancJogadorSelecionado;
     const centavos = lerValorLancamento();
     const observacao = document.getElementById('lancObs').value.trim();
@@ -1217,8 +1240,8 @@
       return;
     }
 
-    if (debito && !observacao) {
-      await mostrarAlerta('Informe a descrição / motivo do débito.');
+    if (textos.motivoObrigatorio && !observacao) {
+      await mostrarAlerta(cortesia ? 'Informe o motivo da cortesia.' : 'Informe a descrição / motivo do débito.');
       document.getElementById('lancObs').focus();
       return;
     }
@@ -1233,13 +1256,20 @@
         return;
       }
 
-      const { error } = await client.rpc('lancar_ajuste_jogador', {
-        p_jogador_id: jogador.id,
-        p_valor: deCentavos(centavos),
-        p_debito: debito,
-        p_observacao: observacao || null,
-        p_chave: lancChave
-      });
+      const { error } = cortesia
+        ? await client.rpc('lancar_cortesia_jogador', {
+          p_jogador_id: jogador.id,
+          p_valor: deCentavos(centavos),
+          p_observacao: observacao,
+          p_chave: lancChave
+        })
+        : await client.rpc('lancar_ajuste_jogador', {
+          p_jogador_id: jogador.id,
+          p_valor: deCentavos(centavos),
+          p_debito: debito,
+          p_observacao: observacao || null,
+          p_chave: lancChave
+        });
 
       if (error) {
         console.error(error);
@@ -1275,7 +1305,7 @@
       }
 
       adminLiberado = true;
-      ['btnNovoJogador', 'btnRegistrarPagamento', 'btnLancarDebito'].forEach(id =>
+      ['btnNovoJogador', 'btnRegistrarPagamento', 'btnLancarDebito', 'btnCortesia'].forEach(id =>
         document.getElementById(id).classList.remove('disabled')
       );
 
