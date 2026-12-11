@@ -2,6 +2,7 @@
 // Incluir <script src="js/menu.js"></script> logo depois de <body>, antes dos scripts da página.
 // - Desktop: barra fixa à esquerda, recolhível (só ícones). Estado salvo no navegador.
 // - Celular (< 768px) e telas de TV (<body data-menu="overlay">): gaveta aberta pelo botão ☰.
+// - Cabeçalho fixo de 50px no topo (menos na TV): Cortesia e tema claro/escuro.
 (function () {
 
   const CHAVE_RECOLHIDO = 'rpgPokerClubMenuRecolhido';
@@ -19,6 +20,9 @@
     sair: '<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/>',
     recolher: '<path d="M15 18l-6-6 6-6"/>',
     menu: '<path d="M3 6h18M3 12h18M3 18h18"/>',
+    cortesia: '<rect x="3" y="8" width="18" height="4" rx="1"/><path d="M12 8v13M19 12v7a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2v-7M7.5 8a2.5 2.5 0 0 1 0-5C10 3 12 8 12 8s2-5 4.5-5a2.5 2.5 0 0 1 0 5"/>',
+    sol: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>',
+    lua: '<path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/>',
     fechar: '<path d="M18 6L6 18M6 6l12 12"/>'
   };
 
@@ -126,6 +130,42 @@
 
   /* Telas cheias: menu some */
   body.tela-cheia .mnu-abrir { display: none !important; }
+
+  /* ---- Cabeçalho fixo (todas as páginas com menu, menos a TV) ---- */
+  :root { --cab-alt: calc(50px + env(safe-area-inset-top, 0px)); }
+  html.cab-ativo { scroll-padding-top: calc(var(--cab-alt) + 12px); }
+  .cab-topo {
+    position: fixed; top: 0; left: 0; right: 0; z-index: 2300;
+    height: var(--cab-alt); padding: env(safe-area-inset-top, 0px) 16px 0;
+    display: flex; align-items: center; justify-content: flex-end; gap: 10px;
+    background: var(--superficie, #fff); border-bottom: 1px solid var(--borda, #e5e7eb);
+    transition: left .2s ease;
+  }
+  body.mnu-fixo .cab-topo { left: var(--mnu-larg); }
+  body.mnu-fixo.mnu-recolhido .cab-topo { left: var(--mnu-larg-recolhido); }
+  body.cab-ativo.mnu-fixo { padding-top: calc(var(--cab-alt) + 24px); }
+  body.cab-ativo.mnu-gaveta { padding-top: calc(var(--cab-alt) + 12px); }
+  /* Celular: o ☰ fica dentro do cabeçalho, à esquerda */
+  body.cab-ativo.mnu-gaveta .cab-topo { padding-left: 60px; padding-right: 12px; }
+  body.cab-ativo .mnu-abrir {
+    top: calc(3px + env(safe-area-inset-top, 0px)); left: 8px;
+    box-shadow: none; z-index: 2350; border: 0;
+    background: transparent; color: var(--texto, #16181d);
+  }
+  body.cab-ativo .mnu-abrir:hover { background: var(--superficie-3, #f2f3f7); }
+  .cab-marca { display: none; margin-right: auto; color: var(--texto, #16181d); font-weight: 800; font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  body.mnu-gaveta .cab-marca { display: block; }
+  .cab-cortesia {
+    display: inline-flex; align-items: center; gap: 8px; height: 36px; min-height: 36px; margin: 0; padding: 0 14px;
+    border-radius: 10px; border: 1px solid currentColor; box-shadow: none; cursor: pointer;
+    background: var(--tint-ambar, #fef3c7); color: var(--tx-ambar, #b45309);
+    font: inherit; font-size: 14px; font-weight: 700; white-space: nowrap; flex: 0 0 auto;
+  }
+  .cab-cortesia .mnu-ico { width: 18px; height: 18px; flex-basis: 18px; }
+  .cab-cortesia:focus-visible { outline: 2px solid var(--destaque, #dc2626); outline-offset: 2px; }
+  /* Mini relógio do Diretor (celular): logo abaixo do cabeçalho */
+  body.cab-ativo .mini-relogio { top: var(--cab-alt); padding-top: 8px; padding-left: 14px; }
+  @media print { .cab-topo { display: none; } body.cab-ativo { padding-top: 0 !important; } }
   `;
 
   function montarItem(item) {
@@ -168,6 +208,7 @@
 
     const modoTV = document.body.dataset.menu === 'overlay';
     if (modoTV) document.body.classList.add('mnu-tv');
+    else montarCabecalho();
 
     try {
       if (localStorage.getItem(CHAVE_RECOLHIDO) === '1') {
@@ -216,6 +257,49 @@
     if (window.usuarioAtual) mostrarUsuario(window.usuarioAtual);
   }
 
+  // Cabeçalho fixo no topo: atalho de Cortesia e o tema claro/escuro (js/tema.js
+  // cuida de qualquer botão com data-alternar-tema). A TV tem o tema dela.
+  function montarCabecalho() {
+    const html =
+      '<header class="cab-topo" id="cabTopo">' +
+        '<span class="cab-marca">RPG Poker Club</span>' +
+        // Só aparece para quem lança (administrador e colaborador): ver mostrarUsuario.
+        '<button type="button" class="cab-cortesia oculto" id="cabCortesia" title="Lançar cortesia para um jogador">' +
+          icone('cortesia') + '<span>Cortesia</span></button>' +
+        '<button type="button" class="tema-toggle" id="cabTema" data-alternar-tema aria-label="Mudar para o modo escuro">' +
+          '<span class="tema-toggle-bolinha" aria-hidden="true"></span>' +
+          icone('sol').replace('class="mnu-ico"', 'class="ico-sol"') +
+          icone('lua').replace('class="mnu-ico"', 'class="ico-lua"') +
+        '</button>' +
+      '</header>';
+    document.getElementById('mnuBarra').insertAdjacentHTML('afterend', html);
+    document.body.classList.add('cab-ativo');
+    document.documentElement.classList.add('cab-ativo');
+    document.getElementById('cabCortesia').addEventListener('click', abrirCortesia);
+  }
+
+  // O modal de Cortesia (js/cortesia.js) só é baixado no primeiro toque.
+  let carregandoCortesia = null;
+  function abrirCortesia() {
+    fecharMenu();
+    if (typeof window.abrirCortesiaGlobal === 'function') { window.abrirCortesiaGlobal(); return; }
+    if (!carregandoCortesia) {
+      carregandoCortesia = new Promise(function (resolve, reject) {
+        const s = document.createElement('script');
+        s.src = 'js/cortesia.js';
+        s.onload = resolve;
+        s.onerror = function () { carregandoCortesia = null; s.remove(); reject(new Error('Falha ao carregar js/cortesia.js')); };
+        document.head.appendChild(s);
+      });
+    }
+    carregandoCortesia.then(function () {
+      if (typeof window.abrirCortesiaGlobal === 'function') window.abrirCortesiaGlobal();
+    }).catch(function (erro) {
+      console.error(erro);
+      if (typeof window.mostrarAlerta === 'function') window.mostrarAlerta('Não foi possível abrir a Cortesia. Confira a internet e tente de novo.');
+    });
+  }
+
   // Quem está logado no rodapé do menu; Configurações só para o administrador.
   function mostrarUsuario(usuario) {
     if (!usuario) return;
@@ -223,6 +307,9 @@
     document.querySelectorAll('#mnuBarra .mnu-so-admin').forEach(function (el) {
       el.classList.toggle('oculto', usuario.papel !== 'administrador');
     });
+    // Cortesia: só quem lança (o Visitante só visualiza).
+    const botaoCortesia = document.getElementById('cabCortesia');
+    if (botaoCortesia) botaoCortesia.classList.toggle('oculto', usuario.papel !== 'administrador' && usuario.papel !== 'colaborador');
     const caixa = document.getElementById('mnuUsuario');
     if (!caixa) return;
     caixa.querySelector('.mnu-usuario-nome').textContent = usuario.nome || usuario.nome_usuario || '';
