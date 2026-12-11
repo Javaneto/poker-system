@@ -1071,9 +1071,8 @@
   let lancChave = null;
   let lancando = false;
 
-  // Cortesia: a casa dá o valor ao jogador (soma no saldo, mas não é dinheiro
-  // que entrou no caixa). Gravada por lancar_cortesia_jogador (sql/038) como
-  // tipo 'Pagamento', valor positivo, modalidade 'Cortesia'.
+  // A Cortesia (a casa dá o valor ao jogador) fica no cabeçalho fixo, em todas
+  // as páginas: js/cortesia.js.
   const TEXTOS_LANCAMENTO = {
     pagamento: {
       titulo: 'Registrar Pagamento', nome: 'pagamento', botao: 'Registrar Pagamento', classeBotao: 'btn-green',
@@ -1084,11 +1083,6 @@
       titulo: 'Lançar Débito Manual', nome: 'débito', botao: 'Confirmar Débito', classeBotao: 'btn-red',
       rotuloObs: 'Descrição / Motivo *', placeholderObs: 'Ex: Mensalidade, multa, ajuste...', motivoObrigatorio: true,
       dica: 'O valor desconta (−) do saldo do jogador: ele passa a dever ao clube.'
-    },
-    cortesia: {
-      titulo: 'Cortesia', nome: 'cortesia', botao: 'Confirmar Cortesia', classeBotao: 'btn-cortesia',
-      rotuloObs: 'Motivo *', placeholderObs: 'Ex: aniversário, promoção, fidelidade...', motivoObrigatorio: true,
-      dica: 'A casa dá este valor ao jogador: soma (+) no saldo dele, mas não entra no caixa. Aparece no Relatório > Resumo.'
     }
   };
 
@@ -1106,7 +1100,7 @@
 
     const btn = document.getElementById('btnConfirmarLancamento');
     btn.textContent = textos.botao;
-    btn.classList.remove('btn-red', 'btn-green', 'btn-cortesia');
+    btn.classList.remove('btn-red', 'btn-green');
     btn.classList.add(textos.classeBotao);
 
     document.getElementById('lancJogador').value = '';
@@ -1217,7 +1211,6 @@
     if (!adminLiberado || lancando) return;
 
     const debito = tipoLancamento === 'debito';
-    const cortesia = tipoLancamento === 'cortesia';
     const textos = TEXTOS_LANCAMENTO[tipoLancamento];
     const nomeTipo = textos.nome;
     const jogador = lancJogadorSelecionado;
@@ -1241,7 +1234,7 @@
     }
 
     if (textos.motivoObrigatorio && !observacao) {
-      await mostrarAlerta(cortesia ? 'Informe o motivo da cortesia.' : 'Informe a descrição / motivo do débito.');
+      await mostrarAlerta('Informe a descrição / motivo do débito.');
       document.getElementById('lancObs').focus();
       return;
     }
@@ -1256,20 +1249,13 @@
         return;
       }
 
-      const { error } = cortesia
-        ? await client.rpc('lancar_cortesia_jogador', {
-          p_jogador_id: jogador.id,
-          p_valor: deCentavos(centavos),
-          p_observacao: observacao,
-          p_chave: lancChave
-        })
-        : await client.rpc('lancar_ajuste_jogador', {
-          p_jogador_id: jogador.id,
-          p_valor: deCentavos(centavos),
-          p_debito: debito,
-          p_observacao: observacao || null,
-          p_chave: lancChave
-        });
+      const { error } = await client.rpc('lancar_ajuste_jogador', {
+        p_jogador_id: jogador.id,
+        p_valor: deCentavos(centavos),
+        p_debito: debito,
+        p_observacao: observacao || null,
+        p_chave: lancChave
+      });
 
       if (error) {
         console.error(error);
@@ -1305,9 +1291,12 @@
       }
 
       adminLiberado = true;
-      ['btnNovoJogador', 'btnRegistrarPagamento', 'btnLancarDebito', 'btnCortesia'].forEach(id =>
+      ['btnNovoJogador', 'btnRegistrarPagamento', 'btnLancarDebito'].forEach(id =>
         document.getElementById(id).classList.remove('disabled')
       );
+
+      // Cortesia lançada pelo cabeçalho (js/cortesia.js): saldo já atualizado.
+      document.addEventListener('rpg:cortesia', () => carregarDados(new Set(['movimentacoes'])));
 
       // Uma carga só ao abrir: usa a que o Realtime faz ao conectar (js/comum.js).
       await iniciarRealtimeComCarga({
