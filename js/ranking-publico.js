@@ -260,13 +260,19 @@
   }
 
   async function manterTelaAcesa() {
-    if (travaTela || pedindoTela || !querTelaAcesa() || !('wakeLock' in navigator) || document.visibilityState !== 'visible') return;
+    if (travaTela || pedindoTela || !querTelaAcesa() || document.visibilityState !== 'visible') return;
+    // Navegador sem Wake Lock: só o vídeo segura a tela.
+    if (!('wakeLock' in navigator)) { ligarVideoDeReforco(); return; }
     pedindoTela = true;
     try {
       const trava = await navigator.wakeLock.request('screen');
-      // O navegador solta a trava sozinho quando a aba some; ela é pedida de
-      // novo ao voltar (visibilitychange).
-      trava.addEventListener('release', () => { if (travaTela === trava) travaTela = null; });
+      // Se o navegador soltar a trava sozinho (economia de bateria, aba
+      // escondida), pede de novo em 1 s; se não der, entra o vídeo.
+      trava.addEventListener('release', () => {
+        if (travaTela !== trava) return;
+        travaTela = null;
+        setTimeout(manterTelaAcesa, 1000);
+      });
       travaTela = trava;
       // Saiu da tela cheia enquanto o pedido estava em andamento.
       if (!querTelaAcesa()) soltarTela();
@@ -275,9 +281,40 @@
     } finally {
       pedindoTela = false;
     }
+    if (!querTelaAcesa()) return;
+    if (travaTela) desligarVideoDeReforco();
+    else ligarVideoDeReforco();
+  }
+
+  // Vídeo mudo de 1 pixel em loop: segura a tela em navegadores sem Wake Lock
+  // ou quando o pedido da trava é recusado.
+  const VIDEO_ACORDADA = 'data:video/mp4;base64,AAAAIGZ0eXBpc29tAAACAGlzb21pc28yYXZjMW1wNDEAAAMXbW9vdgAAAGxtdmhkAAAAAAAAAAAAAAAAAAAD6AAAA+gAAQAAAQAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAgAAAkF0cmFrAAAAXHRraGQAAAADAAAAAAAAAAAAAAABAAAAAAAAA+gAAAAAAAAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAABAAAAAAAIAAAACAAAAAAAkZWR0cwAAABxlbHN0AAAAAAAAAAEAAAPoAAAAAAABAAAAAAG5bWRpYQAAACBtZGhkAAAAAAAAAAAAAAAAAABAAAAAQABVxAAAAAAALWhkbHIAAAAAAAAAAHZpZGUAAAAAAAAAAAAAAABWaWRlb0hhbmRsZXIAAAABZG1pbmYAAAAUdm1oZAAAAAEAAAAAAAAAAAAAACRkaW5mAAAAHGRyZWYAAAAAAAAAAQAAAAx1cmwgAAAAAQAAASRzdGJsAAAAwHN0c2QAAAAAAAAAAQAAALBhdmMxAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAAAAAIAAgBIAAAASAAAAAAAAAABFUxhdmM2MC4zMS4xMDIgbGlieDI2NAAAAAAAAAAAAAAAGP//AAAANmF2Y0MBZAAK/+EAGWdkAAqs2V+IiMBEAAADAAQAAAMACDxIllgBAAZo6+PLIsD9+PgAAAAAEHBhc3AAAAABAAAAAQAAABRidHJ0AAAAAAAAFigAABYoAAAAGHN0dHMAAAAAAAAAAQAAAAEAAEAAAAAAHHN0c2MAAAAAAAAAAQAAAAEAAAABAAAAAQAAABRzdHN6AAAAAAAAAsUAAAABAAAAFHN0Y28AAAAAAAAAAQAAA0cAAABidWR0YQAAAFptZXRhAAAAAAAAACFoZGxyAAAAAAAAAABtZGlyYXBwbAAAAAAAAAAAAAAAAC1pbHN0AAAAJal0b28AAAAdZGF0YQAAAAEAAAAATGF2ZjYwLjE2LjEwMAAAAAhmcmVlAAACzW1kYXQAAAKtBgX//6ncRem95tlIt5Ys2CDZI+7veDI2NCAtIGNvcmUgMTY0IHIzMTA4IDMxZTE5ZjkgLSBILjI2NC9NUEVHLTQgQVZDIGNvZGVjIC0gQ29weWxlZnQgMjAwMy0yMDIzIC0gaHR0cDovL3d3dy52aWRlb2xhbi5vcmcveDI2NC5odG1sIC0gb3B0aW9uczogY2FiYWM9MSByZWY9MyBkZWJsb2NrPTE6MDowIGFuYWx5c2U9MHgzOjB4MTEzIG1lPWhleCBzdWJtZT03IHBzeT0xIHBzeV9yZD0xLjAwOjAuMDAgbWl4ZWRfcmVmPTEgbWVfcmFuZ2U9MTYgY2hyb21hX21lPTEgdHJlbGxpcz0xIDh4OGRjdD0xIGNxbT0wIGRlYWR6b25lPTIxLDExIGZhc3RfcHNraXA9MSBjaHJvbWFfcXBfb2Zmc2V0PS0yIHRocmVhZHM9MSBsb29rYWhlYWRfdGhyZWFkcz0xIHNsaWNlZF90aHJlYWRzPTAgbnI9MCBkZWNpbWF0ZT0xIGludGVybGFjZWQ9MCBibHVyYXlfY29tcGF0PTAgY29uc3RyYWluZWRfaW50cmE9MCBiZnJhbWVzPTMgYl9weXJhbWlkPTIgYl9hZGFwdD0xIGJfYmlhcz0wIGRpcmVjdD0xIHdlaWdodGI9MSBvcGVuX2dvcD0wIHdlaWdodHA9MiBrZXlpbnQ9MjUwIGtleWludF9taW49MSBzY2VuZWN1dD00MCBpbnRyYV9yZWZyZXNoPTAgcmNfbG9va2FoZWFkPTQwIHJjPWNyZiBtYnRyZWU9MSBjcmY9MjMuMCBxY29tcD0wLjYwIHFwbWluPTAgcXBtYXg9NjkgcXBzdGVwPTQgaXBfcmF0aW89MS40MCBhcT0xOjEuMDAAgAAAABBliIQAFf/+98nvwKbr29+B';
+
+  function ligarVideoDeReforco() {
+    let video = document.getElementById('videoTelaAcordada');
+    if (!video) {
+      video = document.createElement('video');
+      video.id = 'videoTelaAcordada';
+      video.setAttribute('playsinline', '');
+      video.muted = true;
+      video.loop = true;
+      video.style.cssText = 'position:fixed;bottom:0;right:0;width:1px;height:1px;opacity:0;pointer-events:none;';
+      const fonte = document.createElement('source');
+      fonte.src = VIDEO_ACORDADA;
+      fonte.type = 'video/mp4';
+      video.appendChild(fonte);
+      document.body.appendChild(video);
+    }
+    if (video.paused) video.play().catch(() => {});
+  }
+
+  function desligarVideoDeReforco() {
+    const video = document.getElementById('videoTelaAcordada');
+    if (video) video.remove();
   }
 
   function soltarTela() {
+    desligarVideoDeReforco();
     if (!travaTela) return;
     const trava = travaTela;
     travaTela = null;
@@ -337,6 +374,11 @@
     });
 
     window.addEventListener('online', () => carregar());
+
+    // Alguns navegadores só liberam a trava depois de um toque na tela; e a
+    // cada minuto confere se a tela segue segura.
+    document.addEventListener('click', manterTelaAcesa);
+    setInterval(manterTelaAcesa, 60 * 1000);
 
     // Trocou o código ou o modo TV no endereço (só a parte depois do "#"):
     // o navegador não recarrega sozinho.
