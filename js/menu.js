@@ -2,7 +2,7 @@
 // Incluir <script src="js/menu.js"></script> logo depois de <body>, antes dos scripts da página.
 // - Desktop: barra fixa à esquerda, recolhível (só ícones). Estado salvo no navegador.
 // - Celular (< 768px) e telas de TV (<body data-menu="overlay">): gaveta aberta pelo botão ☰.
-// - Cabeçalho fixo de 50px no topo (menos na TV): Cortesia e tema claro/escuro.
+// - Cabeçalho fixo de 45px no topo (menos na TV): Cortesia e tema claro/escuro.
 (function () {
 
   const CHAVE_RECOLHIDO = 'rpgPokerClubMenuRecolhido';
@@ -132,7 +132,7 @@
   body.tela-cheia .mnu-abrir { display: none !important; }
 
   /* ---- Cabeçalho fixo (todas as páginas com menu, menos a TV) ---- */
-  :root { --cab-alt: calc(50px + env(safe-area-inset-top, 0px)); }
+  :root { --cab-alt: calc(45px + env(safe-area-inset-top, 0px)); }
   html.cab-ativo { scroll-padding-top: calc(var(--cab-alt) + 12px); }
   .cab-topo {
     position: fixed; top: 0; left: 0; right: 0; z-index: 2300;
@@ -146,22 +146,30 @@
   body.cab-ativo.mnu-fixo { padding-top: calc(var(--cab-alt) + 24px); }
   body.cab-ativo.mnu-gaveta { padding-top: calc(var(--cab-alt) + 12px); }
   /* Celular: o ☰ fica dentro do cabeçalho, à esquerda */
-  body.cab-ativo.mnu-gaveta .cab-topo { padding-left: 60px; padding-right: 12px; }
+  body.cab-ativo.mnu-gaveta .cab-topo { padding-left: 54px; padding-right: 12px; }
   body.cab-ativo .mnu-abrir {
-    top: calc(3px + env(safe-area-inset-top, 0px)); left: 8px;
+    top: calc(2.5px + env(safe-area-inset-top, 0px)); left: 7px; width: 40px; height: 40px;
     box-shadow: none; z-index: 2350; border: 0;
     background: transparent; color: var(--texto, #16181d);
   }
   body.cab-ativo .mnu-abrir:hover { background: var(--superficie-3, #f2f3f7); }
-  .cab-marca { display: none; margin-right: auto; color: var(--texto, #16181d); font-weight: 800; font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .cab-marca { display: none; margin-right: auto; color: var(--texto, #16181d); font-weight: 800; font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   body.mnu-gaveta .cab-marca { display: block; }
   .cab-cortesia {
-    display: inline-flex; align-items: center; gap: 8px; height: 36px; min-height: 36px; margin: 0; padding: 0 14px;
-    border-radius: 10px; border: 1px solid currentColor; box-shadow: none; cursor: pointer;
+    position: relative; display: inline-flex; align-items: center; gap: 7px; height: 32px; min-height: 32px; margin: 0; padding: 0 12px;
+    border-radius: 9px; border: 1px solid currentColor; box-shadow: none; cursor: pointer;
     background: var(--tint-ambar, #fef3c7); color: var(--tx-ambar, #b45309);
-    font: inherit; font-size: 14px; font-weight: 700; white-space: nowrap; flex: 0 0 auto;
+    font: inherit; font-size: 13px; font-weight: 700; white-space: nowrap; flex: 0 0 auto;
   }
-  .cab-cortesia .mnu-ico { width: 18px; height: 18px; flex-basis: 18px; }
+  /* Área de toque de 40px sem mudar o desenho */
+  .cab-cortesia::after { content: ""; position: absolute; inset: -4px 0; }
+  .cab-cortesia .mnu-ico { width: 16px; height: 16px; flex-basis: 16px; }
+  /* Tema no cabeçalho: 90% do botão padrão (styles.css) */
+  .cab-topo .tema-toggle { width: 61px; height: 32px; }
+  .cab-topo .tema-toggle::after { inset: -4px -2px; }
+  .cab-topo .tema-toggle-bolinha { top: 2.5px; left: 2.5px; width: 25px; height: 25px; }
+  .cab-topo .tema-toggle svg { width: 16px; height: 16px; margin: 0 4.5px; }
+  html[data-tema="escuro"] .cab-topo .tema-toggle-bolinha { transform: translateX(29px); }
   .cab-cortesia:focus-visible { outline: 2px solid var(--destaque, #dc2626); outline-offset: 2px; }
   @media print { .cab-topo { display: none; } body.cab-ativo { padding-top: 0 !important; } }
   `;
