@@ -170,8 +170,6 @@
 
       <h2 class="rel-secao">Movimento</h2>
       <div class="rel-kpis">
-        ${kpi('Entradas no Cash', formatarMoeda(n.cash_entradas), qtd(n.cash_entradas_qtd, 'entrada', 'entradas'))}
-        ${kpi('Saídas no Cash', formatarMoeda(n.cash_saidas), qtd(n.cash_saidas_qtd, 'saída', 'saídas'))}
         ${kpi('Arrecadado', formatarMoeda(deCentavos(paraCentavos(n.rake) + paraCentavos(n.torneio_rake))),
           `Rake Cash: ${formatarMoeda(n.rake)} · Rake Torneio: ${formatarMoeda(n.torneio_rake)}`)}
         ${kpi('Prêmios de torneio', formatarMoeda(n.torneio_premios), qtd(n.torneio_premios_qtd, 'prêmio', 'prêmios'))}
