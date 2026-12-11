@@ -1,4 +1,6 @@
 // Cortesia: botão do cabeçalho fixo (js/menu.js), em todas as páginas.
+// Jogador com algo em aberto: entra na comanda do Em Aberto e fecha junto no
+// Fechamento. Sem nada em aberto: direto no saldo, já finalizada (sql/039).
 // A casa dá um valor ao jogador: soma (+) no saldo dele, mas não é dinheiro
 // que entrou no caixa. Gravada por lancar_cortesia_jogador (sql/038) como
 // tipo 'Pagamento', valor positivo, modalidade 'Cortesia'. Aparece no
@@ -42,7 +44,7 @@
         <input type="text" id="cortObs" maxlength="300" autocomplete="off" placeholder="Ex: aniversário, promoção, fidelidade...">
       </div>
     </div>
-    <p style="color:var(--apagado);font-size:13px;margin:-2px 0 12px;">A casa dá este valor ao jogador: soma (+) no saldo dele, mas não entra no caixa. Aparece no Relatório &gt; Resumo.</p>
+    <p style="color:var(--apagado);font-size:13px;margin:-2px 0 12px;">A casa dá este valor ao jogador: soma (+) no saldo dele, mas não entra no caixa. Se ele tiver algo em aberto, entra na comanda do Em Aberto; se não, vai direto para o saldo. Aparece no Relatório &gt; Resumo.</p>
     <div class="modal-acoes">
       <button type="button" class="btn-gray" id="cortCancelar" data-fechar-modal>Cancelar</button>
       <button type="button" class="btn-cortesia" id="cortConfirmar" style="flex:1;">Confirmar Cortesia</button>
@@ -253,7 +255,7 @@
         return;
       }
 
-      const { error } = await client.rpc('lancar_cortesia_jogador', {
+      const { data, error } = await client.rpc('lancar_cortesia_jogador', {
         p_jogador_id: jogador.id,
         p_valor: deCentavos(centavos),
         p_observacao: motivo,
@@ -271,7 +273,12 @@
       chave = null;
       fechar();
       document.dispatchEvent(new CustomEvent('rpg:cortesia', { detail: { jogadorId: jogador.id } }));
-      await mostrarAlerta(`Cortesia de ${formatarMoeda(deCentavos(centavos))} lançada para ${jogador.nome}.`);
+      const valorTexto = formatarMoeda(deCentavos(centavos));
+      await mostrarAlerta(data?.na_comanda === true
+        ? `Cortesia de ${valorTexto} lançada na comanda aberta de ${jogador.nome} (Em Aberto). Ela entra no Fechamento.`
+        : data?.na_comanda === false
+          ? `Cortesia de ${valorTexto} lançada direto no saldo de ${jogador.nome}.`
+          : `Cortesia de ${valorTexto} lançada para ${jogador.nome}.`);
 
     } finally {
       gravando = false;
