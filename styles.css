@@ -334,6 +334,7 @@ a.btn-gray {
 
 .ch-fechar { width: 40px; height: 40px; min-height: 40px; }
 .btn-historico svg, .ch-fechar svg { width: 18px; height: 18px; }
+.btn-historico.com-texto { width: auto; padding: 0 14px; display: inline-flex; align-items: center; gap: 8px; font-weight: 600; font-size: 14px; }
 
 .cg-voltar:hover, .cg-icone-btn:hover, .btn-historico:hover, .ch-fechar:hover {
   background: var(--hover);
