@@ -9,7 +9,9 @@
  * Endereço: ranking-publico.html#t=<código>[&tv=1]
  *   O código vai depois do "#": o navegador não manda essa parte para o
  *   servidor do site. Links antigos (?t=<código>) continuam valendo.
- *   tv=1: Tela da TV (letras grandes, tela sempre acesa).
+ *   tv=1: abre já no modo TV (letras grandes, tela sempre acesa). Só os
+ *   links antigos usam: o sistema agora dá um link só, e na TV basta tocar
+ *   em "Tela cheia" (que também mantém a tela acesa).
  *
  * Sem código na página (nada de onclick no HTML): permite a política de
  * segurança (Content-Security-Policy) que só aceita scripts de arquivos.
@@ -249,14 +251,37 @@
   // ---------- Tela da TV / tela cheia ----------
 
   let travaTela = null;
+  let pedindoTela = false;
+
+  // Tela sempre acesa no modo TV (link antigo com tv=1) e enquanto estiver
+  // em tela cheia: na TV do clube basta abrir o link e tocar em Tela cheia.
+  function querTelaAcesa() {
+    return modoTV || !!document.fullscreenElement;
+  }
 
   async function manterTelaAcesa() {
-    if (!modoTV || !('wakeLock' in navigator) || document.visibilityState !== 'visible') return;
+    if (travaTela || pedindoTela || !querTelaAcesa() || !('wakeLock' in navigator) || document.visibilityState !== 'visible') return;
+    pedindoTela = true;
     try {
-      travaTela = await navigator.wakeLock.request('screen');
+      const trava = await navigator.wakeLock.request('screen');
+      // O navegador solta a trava sozinho quando a aba some; ela é pedida de
+      // novo ao voltar (visibilitychange).
+      trava.addEventListener('release', () => { if (travaTela === trava) travaTela = null; });
+      travaTela = trava;
+      // Saiu da tela cheia enquanto o pedido estava em andamento.
+      if (!querTelaAcesa()) soltarTela();
     } catch (e) {
       travaTela = null;
+    } finally {
+      pedindoTela = false;
     }
+  }
+
+  function soltarTela() {
+    if (!travaTela) return;
+    const trava = travaTela;
+    travaTela = null;
+    trava.release().catch(() => {});
   }
 
   function alternarTelaCheia() {
@@ -282,6 +307,8 @@
       const cheia = !!document.fullscreenElement;
       if (!cheia && !modoTV) document.body.classList.remove('modo-tv');
       btnTela.textContent = cheia ? 'Sair da tela cheia' : '⛶ Tela cheia';
+      if (querTelaAcesa()) manterTelaAcesa();
+      else soltarTela();
     });
 
     const tabela = $('tabelaRanking');
@@ -306,7 +333,7 @@
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState !== 'visible') return;
       carregar();
-      if (modoTV && !travaTela) manterTelaAcesa();
+      manterTelaAcesa();
     });
 
     window.addEventListener('online', () => carregar());
@@ -315,7 +342,7 @@
     // o navegador não recarrega sozinho.
     window.addEventListener('hashchange', () => location.reload());
 
-    if (modoTV) manterTelaAcesa();
+    manterTelaAcesa();
 
     setInterval(() => { if (document.visibilityState === 'visible') carregar(); }, INTERVALO_CONFERENCIA);
 
