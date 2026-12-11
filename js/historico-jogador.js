@@ -225,6 +225,7 @@ function hjEhLancamento(mov) {
 // Nome mostrado para um lançamento do tipo Pagamento.
 function rotuloLancamento(mov) {
   if (hjEhCobranca(mov)) return 'Cobrança';
+  if (mov.modalidade === 'Cortesia') return 'Cortesia da casa';
   return Number(mov.valor) < 0 ? 'Pago ao jogador' : 'Pagamento do jogador';
 }
 
