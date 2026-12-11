@@ -156,7 +156,6 @@
 
     document.getElementById('semRanking').classList.toggle('oculto', rankings.length > 0);
     document.getElementById('areaRanking').classList.toggle('oculto', !rankingAtual);
-    document.getElementById('btnTelaTV').classList.toggle('oculto', !rankingAtual);
 
     if (!rankingAtual) return;
 
@@ -263,40 +262,27 @@
     document.getElementById('modalDetalheRanking').classList.add('aberto');
   }
 
-  // ---------- link público / Tela da TV ----------
+  // ---------- link público (celular e TV) ----------
+  // Um link só: no celular a página se ajusta à tela; na TV, o botão
+  // "Tela cheia" da própria página põe letras grandes e mantém a tela acesa.
+  // Links antigos com "&tv=1" continuam abrindo direto no modo TV.
   // O código do link vai depois do "#": o navegador não manda essa parte para
   // o servidor do site (não fica nos registros de acesso).
 
-  let linkModoTV = false;
-
-  function urlLinkPublico(token, tv) {
-    return new URL(`ranking-publico.html#t=${encodeURIComponent(token)}${tv ? '&tv=1' : ''}`, document.baseURI).href;
+  function urlLinkPublico(token) {
+    return new URL(`ranking-publico.html#t=${encodeURIComponent(token)}`, document.baseURI).href;
   }
 
-  function abrirLinkPublico(tv) {
+  function abrirLinkPublico() {
 
     if (!sessaoOk || !rankingAtual) return;
 
-    linkModoTV = !!tv;
-
     const token = rankingAtual.token_publico;
-
-    document.getElementById('linkTitulo').textContent = linkModoTV ? 'Tela da TV' : 'Link público';
-    document.getElementById('linkTexto').textContent = linkModoTV
-      ? 'Na TV, abra este link sem entrar no sistema: ele mostra só o placar, em tela grande, e não dá acesso a cadastros nem valores. Se este aparelho for o da TV, use "Abrir aqui e sair do sistema".'
-      : 'Quem tiver o link vê só o placar deste ranking, sem login: o apelido do jogador (ou o primeiro nome com a inicial do sobrenome), a colocação em cada torneio e os pontos. Não mostra nome completo, CPF, telefone nem valores, e não dá acesso a mais nada do sistema.';
-    document.getElementById('linkInativoTexto').textContent = linkModoTV
-      ? 'A Tela da TV usa o link público do ranking, que ainda não foi criado.'
-      : 'Este ranking ainda não tem link público.';
 
     document.getElementById('linkPublicoAtivo').classList.toggle('oculto', !token);
     document.getElementById('linkPublicoInativo').classList.toggle('oculto', !!token);
-    document.getElementById('linkPublicoUrl').value = token ? urlLinkPublico(token, linkModoTV) : '';
+    document.getElementById('linkPublicoUrl').value = token ? urlLinkPublico(token) : '';
     document.getElementById('btnCopiarLink').textContent = 'Copiar link';
-    document.getElementById('btnAbrirTVSair').classList.toggle('oculto', !linkModoTV);
-    document.getElementById('btnNovoLink').classList.toggle('oculto', linkModoTV);
-    document.getElementById('btnDesativarLink').classList.toggle('oculto', linkModoTV);
-    document.getElementById('linkNota').classList.toggle('oculto', linkModoTV);
 
     document.getElementById('modalLinkPublico').classList.add('aberto');
   }
@@ -329,7 +315,7 @@
 
     if (!travar('link')) return;
     try {
-      if (await salvarTokenPublico(crypto.randomUUID())) abrirLinkPublico(linkModoTV);
+      if (await salvarTokenPublico(crypto.randomUUID())) abrirLinkPublico();
     } finally {
       destravar('link');
     }
@@ -339,11 +325,11 @@
 
     if (!sessaoOk || !rankingAtual) return;
 
-    if (!await mostrarConfirm('Desativar o link público? Quem tem o link (inclusive a Tela da TV) não vai mais conseguir ver o ranking.')) return;
+    if (!await mostrarConfirm('Desativar o link público? Quem tem o link (inclusive a TV do clube) não vai mais conseguir ver o ranking.')) return;
 
     if (!travar('link')) return;
     try {
-      if (await salvarTokenPublico(null)) abrirLinkPublico(linkModoTV);
+      if (await salvarTokenPublico(null)) abrirLinkPublico();
     } finally {
       destravar('link');
     }
@@ -375,7 +361,7 @@
 
     if (!url) return;
 
-    if (!await mostrarConfirm('Sair do sistema neste aparelho e abrir a Tela da TV? Para voltar a usar o sistema aqui, será preciso entrar de novo.')) return;
+    if (!await mostrarConfirm('Sair do sistema neste aparelho e abrir o placar do ranking? Para voltar a usar o sistema aqui, será preciso entrar de novo.')) return;
 
     try {
       await client.auth.signOut({ scope: 'local' });

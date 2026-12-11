@@ -25,7 +25,6 @@
     <h1 class="rk-titulo">Ranking</h1>
 
     <div class="rk-botoes">
-      <button class="btn-gray oculto" id="btnTelaTV" data-click="abrirLinkPublico(true)">⛶ Tela da TV</button>
       <button class="btn-blue" id="btnNovoRanking" data-click="abrirFormRanking()" disabled>+ Novo ranking</button>
     </div>
   </div>
@@ -52,7 +51,7 @@
           <button class="btn-gray" data-click="abrirVinculos()">Torneios</button>
           <button class="btn-gray" data-click="abrirAjustes()">Ajuste manual</button>
           <button class="btn-gray" data-click="configurarRankingAtual()">Configurar</button>
-          <button class="btn-blue" data-click="abrirLinkPublico(false)">Link público</button>
+          <button class="btn-blue" data-click="abrirLinkPublico()">Link público</button>
         </div>
       </div>
       <div class="resumo-ranking" id="resumoRanking"></div>
@@ -137,27 +136,33 @@
   </div>
 </div>
 
-<!-- Link público / Tela da TV -->
+<!-- Link público (celular e TV) -->
 <div id="modalLinkPublico" class="modal-overlay">
   <div class="modal-box rk-modal-medio">
-    <h2 class="rk-modal-titulo" id="linkTitulo">Link público</h2>
-    <p class="ch-dica" id="linkTexto"></p>
+    <h2 class="rk-modal-titulo">Link público</h2>
+    <p class="ch-dica">Um link só, para o celular dos jogadores e para a TV do clube. Quem tiver o link vê só o placar deste ranking, sem login: o apelido do jogador (ou o primeiro nome com a inicial do sobrenome), a colocação em cada torneio e os pontos. Não mostra nome completo, CPF, telefone nem valores, e não dá acesso a mais nada do sistema.</p>
 
     <div id="linkPublicoAtivo" class="oculto">
       <input type="text" id="linkPublicoUrl" readonly data-click="selecionarConteudo(this)" aria-label="Link público">
       <div class="modal-acoes rk-quebra">
         <button class="btn-blue" data-click="copiarLinkPublico()" id="btnCopiarLink">Copiar link</button>
         <button class="btn-gray" data-click="abrirLinkPublicoNovaAba()">Abrir</button>
-        <button class="btn-blue oculto" id="btnAbrirTVSair" data-click="abrirTVESair()">Abrir aqui e sair do sistema</button>
         <span class="rk-espaco"></span>
-        <button class="btn-gray" id="btnNovoLink" data-click="gerarLinkPublico(true)">Gerar novo link</button>
-        <button class="btn-red" id="btnDesativarLink" data-click="desativarLinkPublico()">Desativar</button>
+        <button class="btn-gray" data-click="gerarLinkPublico(true)">Gerar novo link</button>
+        <button class="btn-red" data-click="desativarLinkPublico()">Desativar</button>
       </div>
-      <p class="ch-dica rk-nota" id="linkNota">"Gerar novo link" ou "Desativar" fazem o link antigo parar de funcionar na hora.</p>
+      <p class="ch-dica rk-nota">"Gerar novo link" ou "Desativar" fazem o link antigo parar de funcionar na hora.</p>
+
+      <div class="rk-tv">
+        <h3 class="rk-tv-titulo">📺 Na TV do clube</h3>
+        <p class="ch-dica">Abra o link e toque em <strong>⛶ Tela cheia</strong>: o placar fica com letras grandes e a tela não apaga.</p>
+        <p class="ch-dica">Se a TV está ligada neste aparelho, use o botão abaixo: ele sai do sistema só aqui (ninguém mexe nos cadastros pela TV) e abre o placar.</p>
+        <button class="btn-gray rk-largo" data-click="abrirTVESair()">Abrir aqui e sair do sistema</button>
+      </div>
     </div>
 
     <div id="linkPublicoInativo" class="oculto">
-      <p class="ch-dica" id="linkInativoTexto"></p>
+      <p class="ch-dica">Este ranking ainda não tem link público.</p>
       <button class="btn-blue rk-largo" id="btnCriarLink" data-click="gerarLinkPublico(false)">Criar link público</button>
     </div>
 

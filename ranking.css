@@ -88,6 +88,15 @@
 .rk-acoes-fim { margin-top: 14px; }
 .rk-nota { margin-top: 8px; }
 
+/* Link público: parte "Na TV do clube" */
+.rk-tv {
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px solid var(--borda);
+}
+.rk-tv-titulo { font-size: 1rem; margin: 0 0 4px; }
+.rk-tv .ch-dica { margin: 0 0 8px; }
+
 .rk-lista-rolavel {
   max-height: 55vh;
   overflow-y: auto;
