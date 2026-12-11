@@ -229,7 +229,7 @@
 
     $('detConteudo').innerHTML = (l.detalhes.length ? l.detalhes
       .slice()
-      .sort((a, b) => b.pontos - a.pontos)
+      .sort((a, b) => Number(b.torneio_id) - Number(a.torneio_id)) // id cresce com a criação: mais recente primeiro
       .map(d => `
         <div class="linha-desfazer">
           <div class="linha-desfazer-info">
