@@ -321,7 +321,11 @@
       display: flex;
       align-items: center;
       justify-content: center;
-      overflow: hidden;
+      /* Tela pequena: em vez de cortar, os números passam por cima
+         das bordas e dos cartões vizinhos (sem precisar ajustar tamanho). */
+      overflow: visible;
+      position: relative;
+      z-index: 2;
     }
 
     .tv-contador {
