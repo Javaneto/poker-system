@@ -172,10 +172,8 @@
       <div class="rel-kpis">
         ${kpi('Entradas no Cash', formatarMoeda(n.cash_entradas), qtd(n.cash_entradas_qtd, 'entrada', 'entradas'))}
         ${kpi('Saídas no Cash', formatarMoeda(n.cash_saidas), qtd(n.cash_saidas_qtd, 'saída', 'saídas'))}
-        ${kpi('Financeiro do Cash', formatarMoeda(n.recolhido),
-          `Rake ${formatarMoeda(n.rake)} · Caixinha ${formatarMoeda(n.caixinha)}${paraCentavos(n.jackpot) > 0 ? ` · Jackpot ${formatarMoeda(n.jackpot)}` : ''}`)}
-        ${kpi('Entradas em Torneios', formatarMoeda(n.torneio_entradas),
-          `${qtd(n.torneio_entradas_qtd, 'registro/rebuy/add-on', 'registros/rebuys/add-ons')} · Rake ${formatarMoeda(n.torneio_rake)}${paraCentavos(n.torneio_rake_premio) > 0 ? ` (${formatarMoeda(n.torneio_rake_premio)} do rake foi para prêmios)` : ''}`)}
+        ${kpi('Arrecadado', formatarMoeda(deCentavos(paraCentavos(n.rake) + paraCentavos(n.torneio_rake))),
+          `Rake Cash: ${formatarMoeda(n.rake)} · Rake Torneio: ${formatarMoeda(n.torneio_rake)}`)}
         ${kpi('Prêmios de torneio', formatarMoeda(n.torneio_premios), qtd(n.torneio_premios_qtd, 'prêmio', 'prêmios'))}
         ${kpi('Sessões finalizadas', Number(n.sessoes || 0))}
         ${kpi('Jogadores', Number(n.jogadores || 0), 'com movimentação no período')}
