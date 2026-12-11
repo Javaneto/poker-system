@@ -811,7 +811,11 @@
     try {
       wakeLockAtivo = await navigator.wakeLock.request('screen');
       // O sistema pode soltar a trava (economia de bateria, aba escondida).
-      wakeLockAtivo.addEventListener('release', () => { wakeLockAtivo = null; });
+      // Quando cair, tenta de novo na hora; se não conseguir, liga o vídeo.
+      wakeLockAtivo.addEventListener('release', () => {
+        wakeLockAtivo = null;
+        setTimeout(garantirTelaAcordada, 1000);
+      });
       return true;
     } catch (erro) {
       console.log('Wake Lock indisponível:', erro.message);
@@ -842,17 +846,34 @@
     video.play().catch(() => {});
   }
 
-  async function manterTelaAcordada() {
+  // Garante que algo segura a tela: a trava, ou o vídeo se a trava falhar.
+  let garantindoTela = false;
 
-    if (!await pedirWakeLock()) ligarVideoDeReforco();
+  async function garantirTelaAcordada() {
 
-    // Ao voltar para a aba, ou num clique (alguns navegadores só liberam
-    // depois de um toque na tela), pede a trava de novo se ela caiu.
-    document.addEventListener('visibilitychange', () => {
-      if (document.visibilityState === 'visible') pedirWakeLock();
-    });
+    if (garantindoTela || wakeLockAtivo || document.visibilityState !== 'visible') return;
 
-    document.addEventListener('click', () => { pedirWakeLock(); });
+    garantindoTela = true;
+    try {
+      if (!await pedirWakeLock()) ligarVideoDeReforco();
+    } finally {
+      garantindoTela = false;
+    }
+
+    // O navegador pausa o vídeo com a aba escondida; volta a tocar.
+    const video = document.getElementById('tvVideoAcordada');
+    if (video && video.paused) video.play().catch(() => {});
+  }
+
+  function manterTelaAcordada() {
+
+    garantirTelaAcordada();
+
+    // Ao voltar para a aba, num clique (alguns navegadores só liberam depois
+    // de um toque na tela) e a cada minuto, confere se a tela segue segura.
+    document.addEventListener('visibilitychange', garantirTelaAcordada);
+    document.addEventListener('click', garantirTelaAcordada);
+    setInterval(garantirTelaAcordada, 60 * 1000);
   }
 
   // ---- Início ----
