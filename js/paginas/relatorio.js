@@ -9,9 +9,10 @@
   let adminLiberado = false;
   let abaAtual = 'resumo';
   let periodoResumo = 'hoje';         // hoje | ontem | 7 | 30 | tudo | dia:AAAA-MM-DD (Resumo e Cash)
-  const abaSuja = { resumo: true, historico: true, cash: true };
+  const abaSuja = { resumo: true, historico: true, cash: true, torneios: true };
 
   const MSG_SEM_032 = 'Esta parte do relatório precisa do <strong>sql/032_relatorio_caixa.sql</strong>. Rode o arquivo no Supabase (SQL Editor) e recarregue a página.';
+  const MSG_SEM_040 = 'Esta aba precisa do <strong>sql/040_torneios_relatorio.sql</strong>. Rode o arquivo no Supabase (SQL Editor) e recarregue a página.';
 
   // A função ou visão do sql/032 ainda não existe no banco.
   function faltaSql032(error) {
@@ -25,8 +26,8 @@
     </div>`;
   }
 
-  function htmlErroCarga(error, acao) {
-    if (faltaSql032(error)) return htmlAvisoRelatorio(MSG_SEM_032, '');
+  function htmlErroCarga(error, acao, msgFalta = MSG_SEM_032) {
+    if (faltaSql032(error)) return htmlAvisoRelatorio(msgFalta, '');
     return htmlAvisoRelatorio('<span class="negativo">Não foi possível carregar. Confira a internet e tente de novo.</span>', acao);
   }
 
@@ -53,7 +54,7 @@
       document.getElementById('painel-' + nome).classList.toggle('ativo', nome === aba);
     });
 
-    document.getElementById('barraPeriodo').classList.toggle('oculto', aba !== 'resumo' && aba !== 'cash');
+    document.getElementById('barraPeriodo').classList.toggle('oculto', aba === 'historico');
 
     // Guarda a aba no endereço (#historico) para voltar nela ao recarregar.
     try {
@@ -91,8 +92,8 @@
   function trocarPeriodo(periodo) {
     periodoResumo = periodo;
     mostrarPeriodoResumo();
-    abaSuja.resumo = abaSuja.cash = true;
-    limiteMesas = 20;
+    abaSuja.resumo = abaSuja.cash = abaSuja.torneios = true;
+    limiteMesas = limiteTorneios = 20;
     carregarAbaAtual();
   }
 
@@ -272,6 +273,107 @@
         <td class="num">${moeda(total.caixinha)}</td>
         <td class="num">${moeda(total.jackpot)}</td>
         <td class="num">${moeda(total.fichas)}</td>
+      </tr>
+    `;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Torneios: entradas, rake e prêmios por torneio (visão torneios_relatorio, sql/040)
+  // ---------------------------------------------------------------------------
+
+  let torneiosRel = [];
+  let limiteTorneios = 20;
+
+  async function carregarTorneios() {
+
+    const periodoPedido = periodoResumo;
+    const { inicio, fim } = intervaloPeriodoClube(periodoPedido);
+
+    let lista;
+    try {
+      lista = await buscarTodas(() => {
+        let consulta = client
+          .from('torneios_relatorio')
+          .select('id,nome,status,criado_em,jogadores,registros,rebuys,addons,entradas,rake,rake_premio,premios');
+        if (inicio) consulta = consulta.gte('criado_em', inicio.toISOString());
+        if (fim) consulta = consulta.lt('criado_em', fim.toISOString());
+        return consulta.order('criado_em', { ascending: false }).order('id', { ascending: true });
+      });
+    } catch (error) {
+      if (periodoPedido !== periodoResumo) return;
+      document.getElementById('rodapeTorneios').innerHTML = '';
+      document.getElementById('btnVerMaisTorneios').style.display = 'none';
+      document.getElementById('tabelaTorneios').innerHTML =
+        `<tr><td colspan="6" style="white-space:normal;">${htmlErroCarga(error, 'recarregarAba(\'torneios\')', MSG_SEM_040)}</td></tr>`;
+      throw error;
+    }
+
+    if (periodoPedido !== periodoResumo) return;
+
+    torneiosRel = lista;
+    renderizarTorneios();
+  }
+
+  function verMaisTorneios() {
+    limiteTorneios += 20;
+    renderizarTorneios();
+  }
+
+  function renderizarTorneios() {
+
+    const tabela = document.getElementById('tabelaTorneios');
+    const rodape = document.getElementById('rodapeTorneios');
+    const verMais = document.getElementById('btnVerMaisTorneios');
+
+    rodape.innerHTML = '';
+    verMais.style.display = torneiosRel.length > limiteTorneios ? '' : 'none';
+
+    if (torneiosRel.length === 0) {
+      tabela.innerHTML = '<tr><td colspan="6" style="color:var(--apagado);">Nenhum torneio neste período.</td></tr>';
+      return;
+    }
+
+    const plural = (q, s, p) => `${q} ${q === 1 ? s : p}`;
+    const moeda = c => formatarMoeda(deCentavos(c));
+
+    // Total de todos os torneios do período (não só dos que aparecem na página).
+    const campos = ['entradas', 'rake', 'rake_premio', 'premios'];
+    const total = Object.fromEntries(campos.map(c => [c, 0]));
+    let totalJogadores = 0;
+    torneiosRel.forEach(t => {
+      campos.forEach(c => { total[c] += paraCentavos(t[c]); });
+      totalJogadores += Number(t.jogadores || 0);
+    });
+
+    tabela.innerHTML = torneiosRel.slice(0, limiteTorneios).map(t => {
+
+      const encerrado = t.status === 'encerrado';
+      const detalheEntradas = [
+        plural(Number(t.registros || 0), 'registro', 'registros'),
+        Number(t.rebuys || 0) ? plural(Number(t.rebuys), 'rebuy', 'rebuys') : '',
+        Number(t.addons || 0) ? plural(Number(t.addons), 'add-on', 'add-ons') : ''
+      ].filter(Boolean).join(' · ');
+      const rakePremio = paraCentavos(t.rake_premio);
+
+      return `
+        <tr>
+          <td><a href="diretor.html?id=${encodeURIComponent(t.id)}">${escapeHtml(t.nome)}</a><small>${formatarDataHora(t.criado_em)}</small></td>
+          <td>${encerrado ? 'Encerrado' : '<span class="positivo">Em andamento</span>'}</td>
+          <td class="num">${Number(t.jogadores || 0)}</td>
+          <td class="num">${formatarMoeda(t.entradas)}<small>${detalheEntradas}</small></td>
+          <td class="num"><strong>${formatarMoeda(t.rake)}</strong>${rakePremio > 0 ? `<small>${moeda(rakePremio)} foi para prêmios</small>` : ''}</td>
+          <td class="num">${formatarMoeda(t.premios)}</td>
+        </tr>
+      `;
+    }).join('');
+
+    rodape.innerHTML = `
+      <tr>
+        <td colspan="2">Total (${plural(torneiosRel.length, 'torneio', 'torneios')})</td>
+        <td class="num">${totalJogadores}</td>
+        <td class="num">${moeda(total.entradas)}</td>
+        <td class="num">${moeda(total.rake)}${total.rake_premio > 0 ? `<small>${moeda(total.rake_premio)} foi para prêmios</small>` : ''}</td>
+        <td class="num">${moeda(total.premios)}</td>
       </tr>
     `;
   }
@@ -711,7 +813,7 @@
   // Dados
   // ---------------------------------------------------------------------------
 
-  const CARGAS_ABA = { resumo: carregarResumo, historico: () => carregarHistorico(true), cash: carregarCash };
+  const CARGAS_ABA = { resumo: carregarResumo, historico: () => carregarHistorico(true), cash: carregarCash, torneios: carregarTorneios };
 
   // Busca a aba aberta se algo mudou desde a última vez. Uma carga por vez
   // por aba; se pedirem outra durante a carga, roda de novo no fim.
@@ -745,7 +847,7 @@
 
     const mudou = t => !tabelas || tabelas.has(t);
 
-    if (mudou('movimentacoes')) abaSuja.resumo = abaSuja.historico = abaSuja.cash = true;
+    if (mudou('movimentacoes')) abaSuja.resumo = abaSuja.historico = abaSuja.cash = abaSuja.torneios = true;
     if (mudou('cash_mesas') || mudou('cash_mesa_recolhimentos')) abaSuja.resumo = abaSuja.cash = true;
     if (mudou('jogadores')) { jogadoresSujo = true; abaSuja.historico = true; }
   }
