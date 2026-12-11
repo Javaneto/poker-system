@@ -110,13 +110,13 @@
   body.mnu-recolhido .mnu-recolher { margin-left: 0; }
 
   /* Gaveta: celular e telas de TV */
-  body.mnu-gaveta .mnu-barra { transform: translateX(-100%); width: min(280px, 85vw); box-shadow: 8px 0 30px rgba(0,0,0,.35); }
+  body.mnu-gaveta .mnu-barra { transform: translateX(-100%); width: min(280px, 85vw); }
   body.mnu-gaveta .mnu-abrir { display: flex; }
   body.mnu-gaveta .mnu-fechar { display: block; }
   body.mnu-gaveta .mnu-recolher { display: none; }
   body.mnu-gaveta .mnu-logo { display: grid; }
   body.mnu-gaveta .mnu-topo { justify-content: flex-start; padding: 16px 16px 12px; }
-  body.mnu-gaveta.mnu-aberto .mnu-barra { transform: none; }
+  body.mnu-gaveta.mnu-aberto .mnu-barra { transform: none; box-shadow: 8px 0 30px rgba(0,0,0,.35); }
   body.mnu-gaveta.mnu-aberto .mnu-fundo { display: block; }
   body.mnu-gaveta .mnu-nome, body.mnu-gaveta .mnu-rot { display: inline; }
   body.mnu-gaveta .mnu-grupo { visibility: visible; height: auto; padding: 14px 12px 6px; }
@@ -163,8 +163,6 @@
   }
   .cab-cortesia .mnu-ico { width: 18px; height: 18px; flex-basis: 18px; }
   .cab-cortesia:focus-visible { outline: 2px solid var(--destaque, #dc2626); outline-offset: 2px; }
-  /* Mini relógio do Diretor (celular): logo abaixo do cabeçalho */
-  body.cab-ativo .mini-relogio { top: var(--cab-alt); padding-top: 8px; padding-left: 14px; }
   @media print { .cab-topo { display: none; } body.cab-ativo { padding-top: 0 !important; } }
   `;
 

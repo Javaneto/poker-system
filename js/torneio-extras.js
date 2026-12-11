@@ -243,56 +243,6 @@ function imprimirRelatorioTorneio() {
 }
 
 // ---------------------------------------------------------------------------
-// Celular: mini relógio fixo no topo quando o relógio sai da tela
-// ---------------------------------------------------------------------------
-
-(function iniciarMiniRelogio() {
-
-  function montar() {
-
-    const card = document.getElementById('cardRelogio');
-    const contador = document.getElementById('relogioContador');
-
-    if (!card || !contador || !('IntersectionObserver' in window)) return;
-
-    const barra = document.createElement('div');
-    barra.id = 'miniRelogio';
-    barra.className = 'mini-relogio';
-    barra.innerHTML = '<span class="mini-nivel"></span><strong class="mini-tempo"></strong><span class="mini-blinds"></span>';
-    barra.onclick = () => card.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    document.body.appendChild(barra);
-
-    let fora = false;
-
-    new IntersectionObserver(entradas => {
-      fora = !entradas[0].isIntersecting;
-      atualizar();
-    }, { threshold: 0 }).observe(card);
-
-    function atualizar() {
-
-      const temRelogio = !document.getElementById('relogioTorneio')?.classList.contains('oculto');
-      const celular = window.matchMedia('(max-width: 768px)').matches;
-
-      barra.classList.toggle('visivel', fora && temRelogio && celular);
-
-      if (!barra.classList.contains('visivel')) return;
-
-      barra.querySelector('.mini-nivel').textContent = 'Nível ' + (document.getElementById('relogioNivelNumero')?.textContent || '-');
-      barra.querySelector('.mini-tempo').textContent = contador.textContent.trim();
-      barra.querySelector('.mini-blinds').textContent = document.getElementById('relogioBlindsAtual')?.textContent.trim() || '';
-      barra.classList.toggle('intervalo', contador.classList.contains('relogio-contador-intervalo'));
-    }
-
-    // O contador muda a cada segundo; com a aba escondida não há o que mostrar.
-    setInterval(() => { if (!document.hidden) atualizar(); }, 1000);
-  }
-
-  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', montar);
-  else montar();
-})();
-
-// ---------------------------------------------------------------------------
 // Colocações travadas e jogadores do torneio
 // ---------------------------------------------------------------------------
 
